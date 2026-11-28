@@ -7,13 +7,13 @@ and are registered in `main.py`, never imported by services or workers.
 ## Ownership & Atomicity
 
 - Own sessions, accepted answers, scheduling calculations and session summaries. Deck/card content and stored learning state belong to decks; use DecksService for reads, locking and updates.
-- Answer acceptance, the learning-state update through DecksService, and activity form one transaction. Lock the card through DecksService before reading its current state, calculate SM2 locally, then apply the result through DecksService. Statistics are computed; do not persist aggregate updates.
+- Accept the review and apply its learning-state update through DecksService in one transaction. Lock the card through DecksService before reading its current state, calculate SM2 locally, then apply the result through DecksService. Compute activity from the accepted reviews of review sessions. Redelivery preserves the original acceptance time.
 - An unconfirmed account receives 403 on learning routes. Missing or inaccessible learning objects return 404.
 
 ## Event Idempotency & History
 
 - Idempotency: client event ids immutable, unique per account in DB. Same id + same payload → return the stored result of that accepted answer, not the card's current state; write nothing. Same id + different payload → 409. Acceptance time and derived state are fixed at first acceptance; client timestamps and redelivery never change them. Concurrent events on one row serialize in server order. Event referencing a deleted object → 404, writes nothing; already-accepted events stay recognizable. A finished session is never resumed; late events still update its summary.
-- Deletion is deliberate: accepted answers and activity outlive their subjects → nullable FK + `SET NULL` + stored historical id, not cascades.
+- Deletion is deliberate: accepted answers outlive their subjects → nullable FK + `SET NULL` + stored historical id, not cascades.
 
 ## Scheduling
 

@@ -4,6 +4,7 @@ from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.db import constraint_details
 from src.modules.decks.dto import CardCounts, DeckListItem, UpdateDeckInput
 from src.modules.decks.errors import (
     DeckNameConflictError,
@@ -79,9 +80,7 @@ async def _flush(session: AsyncSession) -> None:
     try:
         await session.flush()
     except IntegrityError as exc:
-        original = exc.orig
-        state = getattr(original, "sqlstate", None)
-        constraint = getattr(getattr(original, "__cause__", None), "constraint_name", None)
+        state, constraint = constraint_details(exc)
         if state == "23505" and constraint == DECK_NAME_INDEX:
             raise DeckNameConflictError from exc
         if state == "23503" and constraint == "fk_decks_user_id_users":

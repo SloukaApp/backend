@@ -15,3 +15,15 @@ class DeckNameConflictError(ApplicationError):
 
 class InvalidDeckNameError(ApplicationError):
     """The deck name fails the database constraint."""
+
+
+class CardContentNotFoundError(ApplicationError):
+    """The card or a requested child is missing from the caller's deck."""
+
+
+class CardWordConflictError(ApplicationError):
+    """The caller's deck already has a card with this spelling."""
+
+
+class InvalidCardContentError(ApplicationError):
+    """The card content fails a database constraint."""

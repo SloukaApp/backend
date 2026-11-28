@@ -95,3 +95,4 @@ async def get_confirmed_user(account: Annotated[UserState, Depends(get_current_u
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
+ConfirmedUserDep = Annotated[UserState, Depends(get_confirmed_user)]

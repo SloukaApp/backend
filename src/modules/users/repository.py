@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.db import constraint_details
 from src.modules.users.errors import EmailAlreadyExistsError, InvalidProfileError
 from src.modules.users.models import User
 
@@ -30,10 +31,7 @@ async def flush(session: AsyncSession) -> None:
     try:
         await session.flush()
     except IntegrityError as exc:
-        original = exc.orig
-        cause = getattr(original, "__cause__", None)
-        state = getattr(original, "sqlstate", None)
-        constraint = getattr(cause, "constraint_name", None)
+        state, constraint = constraint_details(exc)
         if state == "23505" and constraint == "uq_users_email":
             raise EmailAlreadyExistsError from exc
         if state == "23514" and constraint == "ck_users_reminder_configuration":

@@ -39,7 +39,7 @@ Read the local rules of each module affected by a change, including cross-module
 
 Planned ownership: `auth` owns `devices` (authorization sessions); `notifications` owns `push_subscriptions` linked by `device_id`, plus delivery records. Push tokens, permission and push-disable state belong to the subscription, not the device. Notifications uses public auth operations to verify devices; auth does not call notifications. Disabling push never revokes authorization. Before sending, verify the account/device is still authorized.
 
-Statistics are computed from `activity_logs`; learned status and difficulty come from `cards`. Do not introduce `user_stats` or stored calendars. Activity remains a business fact, not a mutation audit.
+Only review sessions count toward learning activity. Derive active days and streaks from accepted reviews and their session mode, using the acceptance time in the user’s timezone. Read learned status and difficulty from `cards`. Compute statistics on demand without an activity log, stored calendars or `user_stats`.
 
 ## Module Boundaries & Public Contracts
 
@@ -104,7 +104,7 @@ async with uow:
 - Store structured content in related PostgreSQL tables, not JSONB, arrays of answer options, or JSON encoded as text.
 - `numeric` columns computed in `Decimal`; never binary `float`. No N+1 aggregates.
 - Translate DB violations, never leak 500: `23505`→409, `23503` missing parent on write→404, `23503` NO ACTION blocking delete→409, `23514`→409 or 422 by meaning.
-- REST/JSON under `/api/v1`, OpenAPI at `/api/v1/openapi.json` with declared response + error schemas. Incompatible changes require a new API version.
+- REST/JSON under `/api/v1`, OpenAPI at `/api/v1/openapi.json` with declared response + error schemas. Use `"/"` for handlers at the root of a router prefix. Incompatible changes require a new API version.
 - Statuses: 401 authentication failure · 403 operation forbidden by account state · 404 object missing **or** no ownership right · 409 duplicate, event conflict, limit reached · 422 invalid input · 429 + `Retry-After` · 502/503 upstream. Never answer an existence question with 403.
 - Filter ownership by `user_id` in SQL; reach children through their parent. Trust forwarded IP only for configured trusted proxies. Own lists: `limit`/`offset` in, `{items, total, limit, offset}` out. Never silently ignore an accepted parameter — apply it or reject.
 - External clients are created and closed by the lifecycle of the process using them, with explicit timeouts and bounded retries. FastAPI manages API resources in lifespan; a separately launched worker manages its resources in its own startup/shutdown. If a queue consumer is embedded in the API process, lifespan manages its start/stop and resource cleanup. Upstream bodies pass a dedicated external Pydantic schema before parsing; failure or parse error is an error, never an empty result; missing data never invented. Per-account rate limits in Redis count cache hits. Upstream outage must not break unrelated modules.

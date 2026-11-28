@@ -1,8 +1,11 @@
+from datetime import datetime
+from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
+from src.core.schemas import Page
 from src.modules.decks.domain import MAX_DECK_NAME_LENGTH, DeckVisibility
 
 DeckName = Annotated[
@@ -37,8 +40,69 @@ class DeckListItem(DeckResult):
     card_counts: CardCounts
 
 
-class DeckListResult(BaseModel):
-    items: list[DeckListItem]
-    total: int
-    limit: int
-    offset: int
+DeckListResult = Page[DeckListItem]
+
+
+# Bound the indexed value so that it fits in a PostgreSQL B-tree entry, including UTF-8 words.
+CardWord = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=512, min_length=1, pattern=r"^[^\x00]+$"),
+]
+NonBlankContent = Annotated[str, StringConstraints(pattern=r"^[^\x00]*[^\s\x00][^\x00]*$")]
+NoteMarkdown = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]
+
+
+class CreateMeaningInput(BaseModel):
+    definition: NonBlankContent
+    dictionary_name: NonBlankContent | None = None
+    examples: list[NonBlankContent] = Field(default_factory=list)
+
+
+class CreateCardInput(BaseModel):
+    word: CardWord
+    meanings: list[CreateMeaningInput] = Field(min_length=1)
+
+
+class UpdateMeaningInput(BaseModel):
+    definition: NonBlankContent
+
+
+class UpdateExampleInput(BaseModel):
+    text: NonBlankContent
+
+
+class UpdateNoteInput(BaseModel):
+    note: NoteMarkdown | None
+
+
+class ExampleResult(BaseModel):
+    id: UUID
+    text: str
+
+
+class MeaningResult(BaseModel):
+    id: UUID
+    definition: str
+    dictionary_name: str | None
+    examples: list[ExampleResult]
+
+
+class CardListItem(BaseModel):
+    id: UUID
+    deck_id: UUID
+    word: str
+    ef: Decimal
+    interval: int
+    repetitions: int
+    is_new: bool
+    next_review_at: datetime | None
+    learned_at: datetime | None
+
+
+class CardResult(CardListItem):
+    note: str | None
+    meanings: list[MeaningResult]
+
+
+class CardNoteResult(BaseModel):
+    note: str | None

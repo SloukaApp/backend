@@ -3,6 +3,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import DateTime, MetaData, Numeric, Uuid
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -29,6 +30,12 @@ class BaseModel(DeclarativeBase):
         Decimal: Numeric,
         datetime: DateTime(timezone=True),
     }
+
+
+def constraint_details(exc: IntegrityError) -> tuple[str | None, str | None]:
+    original = exc.orig
+    cause = getattr(original, "__cause__", None)
+    return getattr(original, "sqlstate", None), getattr(cause, "constraint_name", None)
 
 
 def build_engine(config: PostgresConfig) -> AsyncEngine:

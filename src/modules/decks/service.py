@@ -1,9 +1,24 @@
 from uuid import UUID
 
+from src.core.schemas import Page
 from src.core.uow import UnitOfWork
-from src.modules.decks import repository
-from src.modules.decks.dto import CreateDeckInput, DeckListResult, DeckResult, UpdateDeckInput
-from src.modules.decks.errors import DeckNotFoundError
+from src.modules.decks import card_repository, repository
+from src.modules.decks.dto import (
+    CardListItem,
+    CardNoteResult,
+    CardResult,
+    CreateCardInput,
+    CreateDeckInput,
+    DeckListResult,
+    DeckResult,
+    ExampleResult,
+    MeaningResult,
+    UpdateDeckInput,
+    UpdateExampleInput,
+    UpdateMeaningInput,
+    UpdateNoteInput,
+)
+from src.modules.decks.errors import CardContentNotFoundError, DeckNotFoundError
 from src.modules.decks.models import Deck
 
 
@@ -37,3 +52,93 @@ class DecksService:
     @staticmethod
     def _deck_result(deck: Deck) -> DeckResult:
         return DeckResult(id=deck.id, name=deck.name, visibility=deck.visibility)
+
+    async def create_card(self, user_id: UUID, deck_id: UUID, data: CreateCardInput) -> CardResult:
+        """Create a new card with all its content.
+
+        Raises DeckNotFoundError, CardWordConflictError, or InvalidCardContentError.
+        """
+        card = await card_repository.insert_owned(self.uow.session, user_id, deck_id, data)
+        if card is None:
+            raise DeckNotFoundError
+        return CardResult.model_validate(card, from_attributes=True)
+
+    async def list_cards(
+        self, user_id: UUID, deck_id: UUID, limit: int, offset: int
+    ) -> Page[CardListItem]:
+        """List cards in an owned deck. Raises DeckNotFoundError."""
+        page = await card_repository.list_owned(self.uow.session, user_id, deck_id, limit, offset)
+        if page is None:
+            raise DeckNotFoundError
+        items, total = page
+        return Page[CardListItem](items=items, total=total, limit=limit, offset=offset)
+
+    async def get_card(self, user_id: UUID, deck_id: UUID, card_id: UUID) -> CardResult:
+        """Read the owned card and its content. Raises CardContentNotFoundError."""
+        card = await card_repository.get_owned(self.uow.session, user_id, deck_id, card_id)
+        if card is None:
+            raise CardContentNotFoundError
+        return CardResult.model_validate(card, from_attributes=True)
+
+    async def update_meaning(
+        self,
+        user_id: UUID,
+        deck_id: UUID,
+        card_id: UUID,
+        meaning_id: UUID,
+        data: UpdateMeaningInput,
+    ) -> MeaningResult:
+        """Change one definition. Raises CardContentNotFoundError or InvalidCardContentError."""
+        meaning = await card_repository.update_meaning(
+            self.uow.session, user_id, deck_id, card_id, meaning_id, data.definition
+        )
+        if meaning is None:
+            raise CardContentNotFoundError
+        return MeaningResult.model_validate(meaning, from_attributes=True)
+
+    async def update_example(
+        self,
+        user_id: UUID,
+        deck_id: UUID,
+        card_id: UUID,
+        meaning_id: UUID,
+        example_id: UUID,
+        data: UpdateExampleInput,
+    ) -> ExampleResult:
+        """Change one example. Raises CardContentNotFoundError or InvalidCardContentError."""
+        example = await card_repository.update_example(
+            self.uow.session, user_id, deck_id, card_id, meaning_id, example_id, data.text
+        )
+        if example is None:
+            raise CardContentNotFoundError
+        return ExampleResult.model_validate(example, from_attributes=True)
+
+    async def delete_example(
+        self,
+        user_id: UUID,
+        deck_id: UUID,
+        card_id: UUID,
+        meaning_id: UUID,
+        example_id: UUID,
+    ) -> None:
+        """Delete one example. Raises CardContentNotFoundError."""
+        if not await card_repository.delete_example(
+            self.uow.session, user_id, deck_id, card_id, meaning_id, example_id
+        ):
+            raise CardContentNotFoundError
+
+    async def update_note(
+        self, user_id: UUID, deck_id: UUID, card_id: UUID, data: UpdateNoteInput
+    ) -> CardNoteResult:
+        """Replace or clear a private note. Raises CardContentNotFoundError."""
+        card = await card_repository.update_note(
+            self.uow.session, user_id, deck_id, card_id, data.note
+        )
+        if card is None:
+            raise CardContentNotFoundError
+        return CardNoteResult(note=card.note)
+
+    async def delete_card(self, user_id: UUID, deck_id: UUID, card_id: UUID) -> None:
+        """Remove a card and its owned content. Raises CardContentNotFoundError."""
+        if not await card_repository.delete_owned(self.uow.session, user_id, deck_id, card_id):
+            raise CardContentNotFoundError

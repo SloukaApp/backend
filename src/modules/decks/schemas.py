@@ -1,10 +1,12 @@
+from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.core.schemas import PaginationParams
 from src.modules.decks.domain import DeckVisibility
-from src.modules.decks.dto import DeckName
+from src.modules.decks.dto import CardWord, DeckName, NonBlankContent, NoteMarkdown
 
 
 class CreateDeckRequest(BaseModel):
@@ -37,3 +39,69 @@ class CardCountsResponse(BaseModel):
 
 class DeckListItemResponse(DeckResponse):
     card_counts: CardCountsResponse
+
+
+class CreateMeaningRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    definition: NonBlankContent
+    dictionary_name: NonBlankContent | None = None
+    examples: list[NonBlankContent] = Field(default_factory=list)
+
+
+class CreateCardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    word: CardWord
+    meanings: list[CreateMeaningRequest] = Field(min_length=1)
+
+
+class UpdateMeaningRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    definition: NonBlankContent
+
+
+class UpdateExampleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: NonBlankContent
+
+
+class UpdateNoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: NoteMarkdown | None
+
+
+class ExampleResponse(BaseModel):
+    id: UUID
+    text: str
+
+
+class MeaningResponse(BaseModel):
+    id: UUID
+    definition: str
+    dictionary_name: str | None
+    examples: list[ExampleResponse]
+
+
+class CardListItemResponse(BaseModel):
+    id: UUID
+    deck_id: UUID
+    word: str
+    ef: Decimal
+    interval: int
+    repetitions: int
+    is_new: bool
+    next_review_at: datetime | None
+    learned_at: datetime | None
+
+
+class CardResponse(CardListItemResponse):
+    note: str | None
+    meanings: list[MeaningResponse]
+
+
+class CardNoteResponse(BaseModel):
+    note: str | None

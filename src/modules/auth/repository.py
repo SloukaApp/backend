@@ -5,6 +5,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.db import constraint_details
 from src.modules.auth.errors import AuthorizationConflictError
 from src.modules.auth.models import Device, EmailConfirmation, PasswordReset, RefreshToken
 from src.modules.users.errors import UserNotFoundError
@@ -136,8 +137,7 @@ async def flush(session: AsyncSession) -> None:
     try:
         await session.flush()
     except IntegrityError as exc:
-        state = getattr(exc.orig, "sqlstate", None)
-        constraint = getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
+        state, constraint = constraint_details(exc)
         if state == "23505" and constraint in {
             "uq_refresh_tokens_current_device",
             "uq_refresh_tokens_token_hash",
