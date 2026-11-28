@@ -16,6 +16,8 @@ from src.core.middleware.request_id import RequestIdMiddleware
 from src.core.redis import build_redis
 from src.modules.auth import http_errors as auth_http
 from src.modules.auth.router import router as auth_router
+from src.modules.decks import http_errors as decks_http
+from src.modules.decks.router import router as decks_router
 from src.modules.search import http_errors as search_http
 from src.modules.search.router import router as search_router
 from src.modules.search.verbum import VerbumClient
@@ -69,6 +71,7 @@ def create_app() -> FastAPI:
         exception_handlers={
             **core_http.EXCEPTION_HANDLERS,
             **auth_http.EXCEPTION_HANDLERS,
+            **decks_http.EXCEPTION_HANDLERS,
             **search_http.EXCEPTION_HANDLERS,
             **users_http.EXCEPTION_HANDLERS,
         },
@@ -100,6 +103,7 @@ def create_app() -> FastAPI:
     )
     api_router.include_router(auth_router)
     api_router.include_router(users_router)
+    api_router.include_router(decks_router)
     api_router.include_router(search_router)
     app.include_router(api_router)
     return app

@@ -1,0 +1,49 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, status
+
+from src.core.dependencies import UoWDep
+from src.core.http_errors import error_responses
+from src.modules.auth.dependencies import get_confirmed_user
+from src.modules.decks.dependencies import DecksServiceDep
+from src.modules.decks.dto import CreateDeckInput, UpdateDeckInput
+from src.modules.decks.schemas import CreateDeckRequest, DeckResponse, UpdateDeckRequest
+from src.modules.users.dto import UserState
+
+router = APIRouter(
+    prefix="/decks",
+    tags=["decks"],
+    responses=error_responses(
+        status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_403_FORBIDDEN,
+        status.HTTP_404_NOT_FOUND,
+        status.HTTP_409_CONFLICT,
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ),
+)
+ConfirmedUserDep = Annotated[UserState, Depends(get_confirmed_user)]
+
+
+@router.post("", status_code=status.HTTP_201_CREATED, summary="Create a private deck")
+async def create_deck(
+    data: CreateDeckRequest, user: ConfirmedUserDep, service: DecksServiceDep, uow: UoWDep
+) -> DeckResponse:
+    async with uow:
+        result = await service.create_deck(user.id, CreateDeckInput(name=data.name))
+        return DeckResponse(**result.model_dump())
+
+
+@router.patch("/{deck_id}", summary="Update an owned deck")
+async def update_deck(
+    deck_id: UUID,
+    data: UpdateDeckRequest,
+    user: ConfirmedUserDep,
+    service: DecksServiceDep,
+    uow: UoWDep,
+) -> DeckResponse:
+    async with uow:
+        result = await service.update_deck(
+            user.id, deck_id, UpdateDeckInput(**data.model_dump(exclude_unset=True))
+        )
+        return DeckResponse(**result.model_dump())
