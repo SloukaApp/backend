@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 
 from src.core.dependencies import UoWDep
+from src.core.http_errors import error_responses
 from src.core.schemas import Page, PaginationParams
 from src.modules.auth.dependencies import ConfirmedUserDep
 from src.modules.decks.dependencies import DecksServiceDep
@@ -25,10 +26,20 @@ from src.modules.decks.schemas import (
     UpdateNoteRequest,
 )
 
-cards_router = APIRouter(prefix="/{deck_id}/cards")
+router = APIRouter(
+    prefix="/decks/{deck_id}/cards",
+    tags=["cards"],
+    responses=error_responses(
+        status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_403_FORBIDDEN,
+        status.HTTP_404_NOT_FOUND,
+        status.HTTP_409_CONFLICT,
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ),
+)
 
 
-@cards_router.post("/", status_code=status.HTTP_201_CREATED, summary="Create a card")
+@router.post("/", status_code=status.HTTP_201_CREATED, summary="Create a card")
 async def create_card(
     deck_id: UUID,
     data: CreateCardRequest,
@@ -43,7 +54,7 @@ async def create_card(
         return CardResponse.model_validate(result.model_dump())
 
 
-@cards_router.get("/", summary="List cards in an owned deck")
+@router.get("/", summary="List cards in an owned deck")
 async def list_cards(
     deck_id: UUID,
     pagination: Annotated[PaginationParams, Query()],
@@ -56,7 +67,7 @@ async def list_cards(
         return Page[CardListItemResponse].model_validate(result.model_dump())
 
 
-@cards_router.get("/{card_id}", summary="Read a card")
+@router.get("/{card_id}", summary="Read a card")
 async def get_card(
     deck_id: UUID, card_id: UUID, user: ConfirmedUserDep, service: DecksServiceDep, uow: UoWDep
 ) -> CardResponse:
@@ -65,7 +76,7 @@ async def get_card(
         return CardResponse.model_validate(result.model_dump())
 
 
-@cards_router.patch("/{card_id}/meanings/{meaning_id}", summary="Edit a card definition")
+@router.patch("/{card_id}/meanings/{meaning_id}", summary="Edit a card definition")
 async def update_meaning(
     deck_id: UUID,
     card_id: UUID,
@@ -82,9 +93,7 @@ async def update_meaning(
         return MeaningResponse.model_validate(result.model_dump())
 
 
-@cards_router.patch(
-    "/{card_id}/meanings/{meaning_id}/examples/{example_id}", summary="Edit an example"
-)
+@router.patch("/{card_id}/meanings/{meaning_id}/examples/{example_id}", summary="Edit an example")
 async def update_example(
     deck_id: UUID,
     card_id: UUID,
@@ -102,7 +111,7 @@ async def update_example(
         return ExampleResponse(id=result.id, text=result.text)
 
 
-@cards_router.delete(
+@router.delete(
     "/{card_id}/meanings/{meaning_id}/examples/{example_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete an example",
@@ -120,7 +129,7 @@ async def delete_example(
         await service.delete_example(user.id, deck_id, card_id, meaning_id, example_id)
 
 
-@cards_router.patch("/{card_id}/note", summary="Replace or clear a private card note")
+@router.patch("/{card_id}/note", summary="Replace or clear a private card note")
 async def update_note(
     deck_id: UUID,
     card_id: UUID,
@@ -136,7 +145,7 @@ async def update_note(
         return CardNoteResponse(note=result.note)
 
 
-@cards_router.delete("/{card_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a card")
+@router.delete("/{card_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a card")
 async def delete_card(
     deck_id: UUID, card_id: UUID, user: ConfirmedUserDep, service: DecksServiceDep, uow: UoWDep
 ) -> None:

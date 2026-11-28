@@ -7,7 +7,6 @@ from src.core.dependencies import UoWDep
 from src.core.http_errors import error_responses
 from src.core.schemas import Page
 from src.modules.auth.dependencies import ConfirmedUserDep
-from src.modules.decks.cards_router import cards_router
 from src.modules.decks.dependencies import DecksServiceDep
 from src.modules.decks.dto import CreateDeckInput, UpdateDeckInput
 from src.modules.decks.schemas import (
@@ -29,7 +28,6 @@ router = APIRouter(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
     ),
 )
-router.include_router(cards_router)
 
 
 @router.get("/", summary="List owned decks")
