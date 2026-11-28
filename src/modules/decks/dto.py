@@ -25,3 +25,20 @@ class DeckResult(BaseModel):
     id: UUID
     name: str
     visibility: DeckVisibility
+
+
+class CardCounts(BaseModel):
+    total: int
+    new: int
+    due: int
+
+
+class DeckListItem(DeckResult):
+    card_counts: CardCounts
+
+
+class DeckListResult(BaseModel):
+    items: list[DeckListItem]
+    total: int
+    limit: int
+    offset: int

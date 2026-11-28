@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid7
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, Index, String, func
+from sqlalchemy import CheckConstraint, Enum, ForeignKey, Index, String, Text, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.schema import FetchedValue
 
@@ -35,5 +35,22 @@ class Deck(BaseModel):
 
     __table_args__ = (
         CheckConstraint("btrim(name) <> ''", name="name_nonempty"),
+        Index("ix_decks_user_id", user_id),
         Index(DECK_NAME_INDEX, user_id, func.lower(name), unique=True),
+    )
+
+
+class Card(BaseModel):
+    __tablename__ = "cards"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    deck_id: Mapped[UUID] = mapped_column(ForeignKey("decks.id", ondelete="CASCADE"))
+    word: Mapped[str] = mapped_column(Text)
+    is_new: Mapped[bool] = mapped_column(server_default=true())
+    next_review_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint("btrim(word) <> ''", name="word_nonempty"),
+        CheckConstraint("is_new = (next_review_at IS NULL)", name="review_state"),
+        Index("uq_cards_deck_word_lower", deck_id, func.lower(word), unique=True),
     )

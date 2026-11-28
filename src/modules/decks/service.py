@@ -2,7 +2,7 @@ from uuid import UUID
 
 from src.core.uow import UnitOfWork
 from src.modules.decks import repository
-from src.modules.decks.dto import CreateDeckInput, DeckResult, UpdateDeckInput
+from src.modules.decks.dto import CreateDeckInput, DeckListResult, DeckResult, UpdateDeckInput
 from src.modules.decks.errors import DeckNotFoundError
 from src.modules.decks.models import Deck
 
@@ -10,6 +10,11 @@ from src.modules.decks.models import Deck
 class DecksService:
     def __init__(self, uow: UnitOfWork) -> None:
         self.uow = uow
+
+    async def list_decks(self, user_id: UUID, limit: int, offset: int) -> DeckListResult:
+        """List the caller's decks with card counts."""
+        items, total = await repository.list_owned(self.uow.session, user_id, limit, offset)
+        return DeckListResult(items=items, total=total, limit=limit, offset=offset)
 
     async def create_deck(self, user_id: UUID, data: CreateDeckInput) -> DeckResult:
         """Create a private deck.

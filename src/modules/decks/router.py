@@ -1,14 +1,21 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from src.core.dependencies import UoWDep
 from src.core.http_errors import error_responses
+from src.core.schemas import Page
 from src.modules.auth.dependencies import get_confirmed_user
 from src.modules.decks.dependencies import DecksServiceDep
 from src.modules.decks.dto import CreateDeckInput, UpdateDeckInput
-from src.modules.decks.schemas import CreateDeckRequest, DeckResponse, UpdateDeckRequest
+from src.modules.decks.schemas import (
+    CreateDeckRequest,
+    DeckListItemResponse,
+    DeckPaginationParams,
+    DeckResponse,
+    UpdateDeckRequest,
+)
 from src.modules.users.dto import UserState
 
 router = APIRouter(
@@ -25,7 +32,19 @@ router = APIRouter(
 ConfirmedUserDep = Annotated[UserState, Depends(get_confirmed_user)]
 
 
-@router.post("", status_code=status.HTTP_201_CREATED, summary="Create a private deck")
+@router.get("/", summary="List owned decks")
+async def list_decks(
+    pagination: Annotated[DeckPaginationParams, Query()],
+    user: ConfirmedUserDep,
+    service: DecksServiceDep,
+    uow: UoWDep,
+) -> Page[DeckListItemResponse]:
+    async with uow:
+        result = await service.list_decks(user.id, pagination.limit, pagination.offset)
+        return Page[DeckListItemResponse].model_validate(result.model_dump())
+
+
+@router.post("/", status_code=status.HTTP_201_CREATED, summary="Create a private deck")
 async def create_deck(
     data: CreateDeckRequest, user: ConfirmedUserDep, service: DecksServiceDep, uow: UoWDep
 ) -> DeckResponse:

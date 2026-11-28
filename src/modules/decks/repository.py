@@ -1,16 +1,78 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.modules.decks.dto import UpdateDeckInput
+from src.modules.decks.dto import CardCounts, DeckListItem, UpdateDeckInput
 from src.modules.decks.errors import (
     DeckNameConflictError,
     DeckOwnerNotFoundError,
     InvalidDeckNameError,
 )
-from src.modules.decks.models import DECK_NAME_INDEX, Deck
+from src.modules.decks.models import DECK_NAME_INDEX, Card, Deck
+
+
+async def list_owned(
+    session: AsyncSession, user_id: UUID, limit: int, offset: int
+) -> tuple[list[DeckListItem], int]:
+    page = (
+        select(
+            Deck.id, Deck.name, Deck.visibility, Deck.created_at, func.count().over().label("total")
+        )
+        .where(Deck.user_id == user_id)
+        .order_by(Deck.created_at.desc(), Deck.id.desc())
+        .limit(limit)
+        .offset(offset)
+        .subquery()
+    )
+    counts = (
+        select(
+            func.count().label("cards"),
+            func.count().filter(Card.is_new).label("new"),
+            func.count()
+            .filter(Card.is_new.is_(False), Card.next_review_at <= func.now())
+            .label("due"),
+        )
+        .where(Card.deck_id == page.c.id)
+        .correlate(page)
+        .lateral()
+    )
+    statement = (
+        select(
+            page.c.id,
+            page.c.name,
+            page.c.visibility,
+            counts.c.cards,
+            counts.c.new,
+            counts.c.due,
+            page.c.total,
+        )
+        .select_from(page.join(counts, true()))
+        .order_by(page.c.created_at.desc(), page.c.id.desc())
+    )
+    rows = (await session.execute(statement)).all()
+    if not rows:
+        # An offset beyond the last deck leaves no row carrying the window count.
+        total = (
+            await session.scalar(
+                select(func.count()).select_from(Deck).where(Deck.user_id == user_id)
+            )
+            if offset
+            else 0
+        )
+        return [], total or 0
+
+    items = [
+        DeckListItem(
+            id=deck_id,
+            name=name,
+            visibility=visibility,
+            card_counts=CardCounts(total=cards, new=new, due=due),
+        )
+        for deck_id, name, visibility, cards, new, due, _ in rows
+    ]
+    return items, rows[0].total
 
 
 async def _flush(session: AsyncSession) -> None:
