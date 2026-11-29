@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import func, select, true
+from sqlalchemy import delete, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -114,3 +114,8 @@ async def update_owned(
         deck.name = data.name
     await _flush(session)
     return deck
+
+
+async def delete_owned(session: AsyncSession, user_id: UUID, deck_id: UUID) -> bool:
+    statement = delete(Deck).where(Deck.id == deck_id, Deck.user_id == user_id).returning(Deck.id)
+    return await session.scalar(statement) is not None

@@ -49,6 +49,11 @@ class DecksService:
             raise DeckNotFoundError
         return self._deck_result(deck)
 
+    async def delete_deck(self, user_id: UUID, deck_id: UUID) -> None:
+        """Remove an owned deck and its cards. Raises DeckNotFoundError."""
+        if not await repository.delete_owned(self.uow.session, user_id, deck_id):
+            raise DeckNotFoundError
+
     @staticmethod
     def _deck_result(deck: Deck) -> DeckResult:
         return DeckResult(id=deck.id, name=deck.name, visibility=deck.visibility)

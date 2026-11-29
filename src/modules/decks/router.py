@@ -64,3 +64,15 @@ async def update_deck(
             user.id, deck_id, UpdateDeckInput(**data.model_dump(exclude_unset=True))
         )
         return DeckResponse(**result.model_dump())
+
+
+@router.delete(
+    "/{deck_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete an owned deck and its cards",
+)
+async def delete_deck(
+    deck_id: UUID, user: ConfirmedUserDep, service: DecksServiceDep, uow: UoWDep
+) -> None:
+    async with uow:
+        await service.delete_deck(user.id, deck_id)

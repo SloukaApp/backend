@@ -219,6 +219,39 @@ async def _cards_path(client: httpx.AsyncClient, owner: AuthHeaders, name: str) 
     return f"decks/{deck.json()['id']}/cards/"
 
 
+async def test_delete_deck_cascades_to_its_cards_and_content(decks_api: DecksAPI) -> None:
+    client, owner, other, unconfirmed, sessions = decks_api
+    cards_path = await _cards_path(client, owner, "Словы")
+    deck_path = cards_path.removesuffix("/cards/")
+    deck_id = UUID(deck_path.split("/")[1])
+    other_cards_path = await _cards_path(client, owner, "Гарады")
+    body = {"word": "Раніца", "meanings": [{"definition": "Пачатак дня.", "examples": ["Раніца."]}]}
+    created = await client.post(cards_path, headers=owner, json=body)
+    preserved = await client.post(other_cards_path, headers=owner, json=body)
+    assert created.status_code == preserved.status_code == 201
+    card = created.json()
+    meaning = card["meanings"][0]
+
+    assert (await client.delete(deck_path)).status_code == 401
+    assert (await client.delete(deck_path, headers=unconfirmed)).status_code == 403
+    assert (await client.delete(deck_path, headers=other)).status_code == 404
+    assert (await client.get(f"{cards_path}{card['id']}", headers=owner)).status_code == 200
+
+    removed = await client.delete(deck_path, headers=owner)
+    assert removed.status_code == 204
+    assert removed.content == b""
+    assert (await client.delete(deck_path, headers=owner)).status_code == 404
+    assert (await client.get(cards_path, headers=owner)).status_code == 404
+    assert (
+        await client.get(f"{other_cards_path}{preserved.json()['id']}", headers=owner)
+    ).status_code == 200
+    async with sessions() as session:
+        assert await session.get(Deck, deck_id) is None
+        assert await session.get(Card, UUID(card["id"])) is None
+        assert await session.get(CardMeaning, UUID(meaning["id"])) is None
+        assert await session.get(MeaningExample, UUID(meaning["examples"][0]["id"])) is None
+
+
 async def test_card_content_and_private_note_patches_preserve_ids_and_sm2(
     decks_api: DecksAPI,
 ) -> None:
