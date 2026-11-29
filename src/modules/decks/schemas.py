@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.core.schemas import PaginationParams
 from src.modules.decks.domain import DeckVisibility
@@ -96,6 +96,11 @@ class CardListItemResponse(BaseModel):
     is_new: bool
     next_review_at: datetime | None
     learned_at: datetime | None
+
+    @field_validator("ef")
+    @classmethod
+    def normalize_ease_factor(cls, value: Decimal) -> Decimal:
+        return Decimal(format(value.normalize(), "f"))
 
 
 class CardResponse(CardListItemResponse):

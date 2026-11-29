@@ -7,6 +7,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -59,7 +60,7 @@ class Card(BaseModel):
     deck_id: Mapped[UUID] = mapped_column(ForeignKey("decks.id", ondelete="CASCADE"))
     word: Mapped[str] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
-    ef: Mapped[Decimal] = mapped_column(server_default="2.5")
+    ef: Mapped[Decimal] = mapped_column(Numeric(8, 2), server_default="2.5")
     interval: Mapped[int] = mapped_column(server_default="0")
     repetitions: Mapped[int] = mapped_column(server_default="0")
     is_new: Mapped[bool] = mapped_column(server_default=true())
