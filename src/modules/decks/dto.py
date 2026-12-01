@@ -87,16 +87,19 @@ class MeaningResult(BaseModel):
     examples: list[ExampleResult]
 
 
-class CardListItem(BaseModel):
-    id: UUID
-    deck_id: UUID
-    word: str
+class CardProgress(BaseModel):
     ef: Decimal
     interval: int
     repetitions: int
     is_new: bool
     next_review_at: datetime | None
     learned_at: datetime | None
+
+
+class CardListItem(CardProgress):
+    id: UUID
+    deck_id: UUID
+    word: str
 
 
 class CardResult(CardListItem):
@@ -106,3 +109,8 @@ class CardResult(CardListItem):
 
 class CardNoteResult(BaseModel):
     note: str | None
+
+
+class ReviewCardContent(BaseModel):
+    word: str
+    definitions: list[str]

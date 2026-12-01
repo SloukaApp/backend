@@ -1,13 +1,15 @@
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Select, func, select, true
+from sqlalchemy import Select, func, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from src.core.db import constraint_details
-from src.modules.decks.dto import CardListItem, CreateCardInput
+from src.modules.decks.dto import CardListItem, CardProgress, CreateCardInput, ReviewCardContent
 from src.modules.decks.errors import (
+    CardContentNotFoundError,
     CardWordConflictError,
     DeckNotFoundError,
     InvalidCardContentError,
@@ -223,3 +225,75 @@ async def delete_owned(session: AsyncSession, user_id: UUID, deck_id: UUID, card
     await session.delete(card)
     await session.flush()
     return True
+
+
+async def select_review_cards(
+    session: AsyncSession, user_id: UUID, deck_id: UUID, at: datetime, limit: int, new_limit: int
+) -> list[UUID]:
+    deck = await session.scalar(
+        select(Deck.id)
+        .where(Deck.user_id == user_id, Deck.id == deck_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    if deck is None:
+        raise DeckNotFoundError
+    owned = select(Card.id).where(Card.deck_id == deck_id).with_for_update(read=True)
+    due = list(
+        await session.scalars(
+            owned.where(Card.next_review_at <= at)
+            .order_by(Card.next_review_at, Card.id)
+            .limit(limit)
+        )
+    )
+    remaining = min(new_limit, limit - len(due))
+    if remaining:
+        due.extend(
+            await session.scalars(
+                owned.where(Card.is_new).order_by(Card.created_at, Card.id).limit(remaining)
+            )
+        )
+    return due
+
+
+async def lock_progress(session: AsyncSession, user_id: UUID, deck_id: UUID, card_id: UUID) -> Card:
+    card = await session.scalar(_owned_card(user_id, deck_id, card_id).with_for_update(of=Card))
+    if card is None:
+        raise CardContentNotFoundError
+    return card
+
+
+async def apply_progress(
+    session: AsyncSession, user_id: UUID, deck_id: UUID, card_id: UUID, progress: CardProgress
+) -> None:
+    statement = (
+        update(Card)
+        .where(
+            Card.id == card_id,
+            Card.deck_id == deck_id,
+            Deck.id == Card.deck_id,
+            Deck.user_id == user_id,
+        )
+        .values(**progress.model_dump())
+        .returning(Card.id)
+    )
+    if await session.scalar(statement) is None:
+        raise CardContentNotFoundError
+
+
+async def review_content(
+    session: AsyncSession, user_id: UUID, deck_id: UUID, card_ids: list[UUID]
+) -> dict[UUID, ReviewCardContent]:
+    rows = await session.execute(
+        select(Card.id, Card.word, CardMeaning.definition)
+        .join(Deck, Deck.id == Card.deck_id)
+        .outerjoin(CardMeaning, CardMeaning.card_id == Card.id)
+        .where(Deck.user_id == user_id, Deck.id == deck_id, Card.id.in_(card_ids))
+        .order_by(Card.id, CardMeaning.position)
+    )
+    content: dict[UUID, ReviewCardContent] = {}
+    for card_id, word, definition in rows:
+        if card_id not in content:
+            content[card_id] = ReviewCardContent(word=word, definitions=[])
+        if definition is not None:
+            content[card_id].definitions.append(definition)
+    return content

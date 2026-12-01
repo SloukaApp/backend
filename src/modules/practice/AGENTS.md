@@ -22,6 +22,6 @@ and are registered in `main.py`, never imported by services or workers.
 ## Session Composition & Answers
 
 - Filter by ownership and selected deck tags before applying limits. Select due cards by next_review_at/id, then new cards by created_at/id: at most 20 total and 10 new, without repeats. New-only selections are valid; an empty selection creates no session.
-- Forward, reverse and random direction use the same card progress, grade scale and session limits. Record actual direction and ordered membership at session creation.
+- Forward and reverse are session modes with shared card progress, grade scale and limits. Record the mode once per session and persist ordered membership.
 - Validate answer ownership, original session membership and exercise mode. Looking at a card without an accepted grade is not a review or activity. Changes from another device do not invalidate an otherwise valid answer; apply it to current locked state.
 - Deleting a deck finishes its active sessions with partial summaries. Finished sessions never resume; valid late answers update their original summary. Persist historical card IDs and each answer's resulting state so retries remain recognizable after deletion and subsequent reviews.

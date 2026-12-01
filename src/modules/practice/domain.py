@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 
 
 class ReviewGrade(IntEnum):
@@ -9,6 +9,21 @@ class ReviewGrade(IntEnum):
     HARD = 2
     GOOD = 4
     EASY = 5
+
+    @property
+    def is_successful(self) -> bool:
+        return self in (ReviewGrade.GOOD, ReviewGrade.EASY)
+
+
+class PracticeMode(StrEnum):
+    FORWARD = "forward"
+    REVERSE = "reverse"
+
+
+class FinishReason(StrEnum):
+    COMPLETED = "completed"
+    INTERRUPTED = "interrupted"
+    DECK_DELETED = "deck_deleted"
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +42,7 @@ def calculate_sm2(previous: LearningState, grade: int, accepted_at: datetime) ->
     Raises ValueError if the grade is outside the review scale.
     """
     review_grade = ReviewGrade(grade)
-    success = review_grade in (ReviewGrade.GOOD, ReviewGrade.EASY)
+    success = review_grade.is_successful
     repetitions = previous.repetitions + 1 if success else 0
 
     interval = 1

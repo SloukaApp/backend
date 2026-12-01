@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from src.core.schemas import Page
@@ -6,6 +7,7 @@ from src.modules.decks import card_repository, repository
 from src.modules.decks.dto import (
     CardListItem,
     CardNoteResult,
+    CardProgress,
     CardResult,
     CreateCardInput,
     CreateDeckInput,
@@ -13,6 +15,7 @@ from src.modules.decks.dto import (
     DeckResult,
     ExampleResult,
     MeaningResult,
+    ReviewCardContent,
     UpdateDeckInput,
     UpdateExampleInput,
     UpdateMeaningInput,
@@ -147,3 +150,28 @@ class DecksService:
         """Remove a card and its owned content. Raises CardContentNotFoundError."""
         if not await card_repository.delete_owned(self.uow.session, user_id, deck_id, card_id):
             raise CardContentNotFoundError
+
+    async def select_review_cards(
+        self, user_id: UUID, deck_id: UUID, at: datetime, limit: int, new_limit: int
+    ) -> list[UUID]:
+        """Select ordered owned card IDs. Raises DeckNotFoundError."""
+        return await card_repository.select_review_cards(
+            self.uow.session, user_id, deck_id, at, limit, new_limit
+        )
+
+    async def lock_card_progress(self, user_id: UUID, deck_id: UUID, card_id: UUID) -> CardProgress:
+        """Lock and materialize current progress. Raises CardContentNotFoundError."""
+        card = await card_repository.lock_progress(self.uow.session, user_id, deck_id, card_id)
+        return CardProgress.model_validate(card, from_attributes=True)
+
+    async def apply_card_progress(
+        self, user_id: UUID, deck_id: UUID, card_id: UUID, progress: CardProgress
+    ) -> None:
+        """Apply progress in the caller's transaction. Raises CardContentNotFoundError."""
+        await card_repository.apply_progress(self.uow.session, user_id, deck_id, card_id, progress)
+
+    async def review_content(
+        self, user_id: UUID, deck_id: UUID, card_ids: list[UUID]
+    ) -> dict[UUID, ReviewCardContent]:
+        """Read words and ordered definitions for the caller's available cards."""
+        return await card_repository.review_content(self.uow.session, user_id, deck_id, card_ids)
