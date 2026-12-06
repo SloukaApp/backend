@@ -41,6 +41,7 @@ class RedisConfig(BaseModel):
     dsn: RedisDsn
     key_prefix: str = "slouka"
     max_connections: int = Field(default=10, ge=1)
+    pool_wait_timeout: float = Field(default=0.1, gt=0, allow_inf_nan=False)
     socket_timeout: float = Field(default=5.0, gt=0)
 
     @property

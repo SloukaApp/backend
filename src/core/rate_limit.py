@@ -4,6 +4,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from src.core.errors import RateLimitExceededError, RateLimitUnavailableError
+from src.core.redis import log_redis_failure
 
 # One hash stores the two adjacent fixed intervals. Rejected requests never write.
 _SCRIPT = """
@@ -67,6 +68,7 @@ class RateLimiter:
         try:
             result = cast(int, await self.redis.eval(_SCRIPT, len(keys), *keys, *arguments))
         except RedisError as exc:
+            log_redis_failure("rate limit check", exc)
             raise RateLimitUnavailableError() from exc
         if result:
             raise RateLimitExceededError(result)

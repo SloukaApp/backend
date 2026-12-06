@@ -6,6 +6,7 @@ from pydantic import BaseModel, ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from src.core.redis import log_redis_failure
 from src.modules.search.dto import SearchInput
 from src.modules.search.errors import SearchCacheUnavailableError
 from src.modules.search.parser import PARSER_VERSION
@@ -29,6 +30,7 @@ class RedisSearchCache:
         try:
             value = await self.redis.get(key)
         except RedisError as exc:
+            log_redis_failure("search cache read", exc)
             raise SearchCacheUnavailableError() from exc
         if value is None:
             return None
@@ -41,4 +43,5 @@ class RedisSearchCache:
         try:
             await self.redis.set(key, result.model_dump_json(), ex=self.ttl_seconds)
         except RedisError as exc:
+            log_redis_failure("search cache write", exc)
             raise SearchCacheUnavailableError() from exc

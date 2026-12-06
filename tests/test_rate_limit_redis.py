@@ -1,11 +1,28 @@
 import asyncio
 
 import pytest
-from redis.asyncio import Redis
+from redis.asyncio import BlockingConnectionPool, Redis
 
 from src.core.config import RedisConfig
 from src.core.errors import RateLimitExceededError
 from src.core.rate_limit import RateLimiter
+from src.core.redis import build_redis
+
+
+async def test_redis_pool_wait_timeout_takes_precedence_over_dsn() -> None:
+    config = RedisConfig.model_validate(
+        {
+            "dsn": "redis://localhost:6379/0?timeout=inf",
+            "pool_wait_timeout": 0.1,
+            "socket_timeout": 1.5,
+        }
+    )
+
+    async with build_redis(config) as redis:
+        pool = redis.connection_pool
+        assert isinstance(pool, BlockingConnectionPool)
+        assert pool.timeout == 0.1
+        assert pool.connection_kwargs["socket_timeout"] == 1.5
 
 
 async def test_last_allowed_request_and_recovery(

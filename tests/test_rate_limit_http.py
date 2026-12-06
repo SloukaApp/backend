@@ -1,14 +1,21 @@
-from collections.abc import AsyncIterator
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator, Iterator
+from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from src import main
 from src.core.config import AppConfig, RedisConfig, Settings, get_settings
 from src.core.dependencies import get_uow
+from src.core.logging import JsonFormatter
+from src.core.redis import build_redis
 from src.modules.auth.dependencies import get_auth_service
 from src.modules.auth.errors import (
     InvalidAccessError,
@@ -24,6 +31,20 @@ ORIGIN = "http://localhost:8000"
 IP = "192.0.2.10"
 OTHER_IP = "192.0.2.20"
 PREFIX = "slouka:rate_limit:{rate_limit}:"
+
+
+@pytest.fixture
+def redis_logs() -> Iterator[StringIO]:
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    logger = logging.getLogger("src.core.redis")
+    logger.addHandler(handler)
+    try:
+        yield stream
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
 
 
 @pytest.fixture
@@ -134,7 +155,9 @@ async def test_password_reset_uses_its_own_ip_and_account_limits(
 
 @pytest.mark.parametrize("redis_available", [True, False])
 async def test_middleware_limit_errors_use_common_handlers(
-    api: tuple[httpx.AsyncClient, AsyncMock], redis_available: bool
+    api: tuple[httpx.AsyncClient, AsyncMock],
+    redis_available: bool,
+    redis_logs: StringIO,
 ) -> None:
     client, evaluate = api
     evaluate.return_value = 12
@@ -154,3 +177,73 @@ async def test_middleware_limit_errors_use_common_handlers(
     else:
         assert response.status_code == 503
         assert response.json() == {"detail": "Rate limit service unavailable"}
+        assert json.loads(redis_logs.getvalue()) == {
+            "level": "WARNING",
+            "logger": "src.core.redis",
+            "message": "Redis operation failed during rate limit check",
+            "request_id": "rate-limit-test",
+        }
+
+
+@pytest.mark.parametrize("release_before_timeout", [True, False])
+async def test_rate_limit_waits_for_a_redis_connection(
+    monkeypatch: pytest.MonkeyPatch,
+    redis_test_server: tuple[Redis, RedisConfig],
+    redis_logs: StringIO,
+    release_before_timeout: bool,
+) -> None:
+    _, server_config = redis_test_server
+    config = server_config.model_copy(
+        update={"max_connections": 1, "pool_wait_timeout": 2 if release_before_timeout else 0.05}
+    )
+    settings = Settings.model_construct(redis=config)
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    app = main.create_app()
+
+    @app.get(f"{API}/test-pool")
+    async def check_pool() -> dict[str, bool]:
+        return {"ok": True}
+
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        build_redis(config) as redis,
+        httpx.AsyncClient(transport=transport, base_url="http://test") as client,
+        asyncio.timeout(5),
+        asyncio.TaskGroup() as tasks,
+    ):
+        app.state.redis = redis
+        pool = redis.connection_pool
+        waiting = asyncio.Event()
+        can_get_connection = pool.can_get_connection
+
+        def observe_availability() -> bool:
+            available = can_get_connection()
+            if not available:
+                waiting.set()
+            return available
+
+        monkeypatch.setattr(pool, "can_get_connection", observe_availability)
+        async with redis.client():
+            request = tasks.create_task(
+                client.get(f"{API}/test-pool", headers={"X-Request-ID": "pool-wait-test"})
+            )
+            await waiting.wait()
+            assert not request.done()
+            if not release_before_timeout:
+                await request
+
+    response = request.result()
+    assert response.headers["X-Request-ID"] == "pool-wait-test"
+    if release_before_timeout:
+        assert response.status_code == 200
+        assert response.json() == {"ok": True}
+        assert not redis_logs.getvalue()
+    else:
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Rate limit service unavailable"}
+        assert json.loads(redis_logs.getvalue()) == {
+            "level": "WARNING",
+            "logger": "src.core.redis",
+            "message": "Redis pool wait timed out during rate limit check",
+            "request_id": "pool-wait-test",
+        }
