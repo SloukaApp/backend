@@ -76,16 +76,7 @@ jobs:
       - name: Pytest
         env:
           TEST_DATABASE_DSN: postgresql+asyncpg://slouka_ci:ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/slouka_migrations
-        shell: bash
-        run: |
-          status=0
-          uv run --no-sync pytest || status=$?
-          # Temporary allowance until the first tests are added.
-          if [ "$status" -eq 5 ]; then
-            echo "::warning::No tests collected. Remove this allowance when tests are added."
-            exit 0
-          fi
-          exit "$status"
+        run: uv run --no-sync pytest
 
   release:
     name: Release
