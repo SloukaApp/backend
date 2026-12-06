@@ -1,13 +1,21 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Select, func, select, true, update
+from sqlalchemy import Select, and_, func, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import joinedload, load_only, selectinload
 
 from src.core.db import constraint_details
-from src.modules.decks.dto import CardListItem, CardProgress, CreateCardInput, ReviewCardContent
+from src.core.schemas import Page
+from src.modules.decks.domain import DeckVisibility
+from src.modules.decks.dto import (
+    CardListItem,
+    CardProgress,
+    CreateCardInput,
+    ReviewCardContent,
+    SharedCardItemResult,
+)
 from src.modules.decks.errors import (
     CardContentNotFoundError,
     CardWordConflictError,
@@ -297,3 +305,87 @@ async def review_content(
         if definition is not None:
             content[card_id].definitions.append(definition)
     return content
+
+
+async def list_shared(
+    session: AsyncSession, deck_id: UUID, limit: int, offset: int
+) -> Page[SharedCardItemResult] | None:
+    total = select(func.count()).where(Card.deck_id == Deck.id).correlate(Deck).scalar_subquery()
+    page = (
+        select(Card.id, Card.word, Card.created_at)
+        .where(Card.deck_id == Deck.id)
+        .order_by(Card.created_at.desc(), Card.id.desc())
+        .limit(limit)
+        .offset(offset)
+        .correlate(Deck)
+        .lateral()
+    )
+    statement = (
+        select(page.c.id, page.c.word, total.label("total"))
+        .select_from(Deck)
+        .outerjoin(page, true())
+        .where(Deck.id == deck_id, Deck.visibility == DeckVisibility.BY_LINK)
+        .order_by(page.c.created_at.desc(), page.c.id.desc())
+    )
+    rows = (await session.execute(statement)).all()
+    if not rows:
+        return None
+    return Page[SharedCardItemResult](
+        items=[
+            SharedCardItemResult(id=row.id, word=row.word) for row in rows if row.id is not None
+        ],
+        total=rows[0].total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+_CONTENT_OPTIONS = (
+    load_only(Card.id, Card.word),
+    joinedload(Card.meanings).joinedload(CardMeaning.examples),
+)
+
+
+async def get_shared_content(session: AsyncSession, deck_id: UUID, card_id: UUID) -> Card | None:
+    statement = (
+        select(Deck.id, Card)
+        .select_from(Deck)
+        .outerjoin(Card, and_(Card.deck_id == Deck.id, Card.id == card_id))
+        .where(Deck.id == deck_id, Deck.visibility == DeckVisibility.BY_LINK)
+        .options(*_CONTENT_OPTIONS)
+    )
+    row = (await session.execute(statement)).unique().one_or_none()
+    if row is None:
+        raise DeckNotFoundError
+    _, card = row
+    return card
+
+
+async def copy_content(session: AsyncSession, source_id: UUID, target_id: UUID) -> None:
+    # Read all three tables in one PostgreSQL statement snapshot.
+    statement = (
+        select(Card)
+        .where(Card.deck_id == source_id)
+        .options(*_CONTENT_OPTIONS)
+        .order_by(Card.created_at, Card.id)
+    )
+    for card in (await session.scalars(statement)).unique():
+        session.add(
+            Card(
+                deck_id=target_id,
+                word=card.word,
+                meanings=[
+                    CardMeaning(
+                        position=meaning.position,
+                        definition=meaning.definition,
+                        dictionary_name=meaning.dictionary_name,
+                        examples=[
+                            MeaningExample(position=example.position, text=example.text)
+                            for example in meaning.examples
+                        ],
+                    )
+                    for meaning in card.meanings
+                ],
+            )
+        )
+    await _flush_content(session)

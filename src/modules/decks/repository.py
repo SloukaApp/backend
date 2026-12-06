@@ -5,7 +5,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.db import constraint_details
-from src.modules.decks.dto import CardCounts, DeckListItem, UpdateDeckInput
+from src.modules.decks.domain import DeckVisibility
+from src.modules.decks.dto import CardCounts, DeckListItem, SharedDeckResult, UpdateDeckInput
 from src.modules.decks.errors import (
     DeckNameConflictError,
     DeckOwnerNotFoundError,
@@ -112,6 +113,8 @@ async def update_owned(
 
     if data.name is not None:
         deck.name = data.name
+    if data.visibility is not None:
+        deck.visibility = data.visibility
     await _flush(session)
     return deck
 
@@ -119,3 +122,21 @@ async def update_owned(
 async def delete_owned(session: AsyncSession, user_id: UUID, deck_id: UUID) -> bool:
     statement = delete(Deck).where(Deck.id == deck_id, Deck.user_id == user_id).returning(Deck.id)
     return await session.scalar(statement) is not None
+
+
+async def get_shared(session: AsyncSession, deck_id: UUID) -> SharedDeckResult | None:
+    statement = select(Deck.id, Deck.name).where(
+        Deck.id == deck_id, Deck.visibility == DeckVisibility.BY_LINK
+    )
+    row = (await session.execute(statement)).one_or_none()
+    return SharedDeckResult(id=row.id, name=row.name) if row is not None else None
+
+
+async def lock_shared_source(session: AsyncSession, deck_id: UUID) -> Deck | None:
+    # Serialize cloning with changes to the source deck's visibility.
+    statement = (
+        select(Deck)
+        .where(Deck.id == deck_id, Deck.visibility == DeckVisibility.BY_LINK)
+        .with_for_update(read=True)
+    )
+    return await session.scalar(statement)

@@ -16,6 +16,9 @@ from src.modules.decks.dto import (
     ExampleResult,
     MeaningResult,
     ReviewCardContent,
+    SharedCardItemResult,
+    SharedCardResult,
+    SharedDeckResult,
     UpdateDeckInput,
     UpdateExampleInput,
     UpdateMeaningInput,
@@ -51,6 +54,44 @@ class DecksService:
         if deck is None:
             raise DeckNotFoundError
         return self._deck_result(deck)
+
+    async def get_shared_deck(self, deck_id: UUID) -> SharedDeckResult:
+        """Read the link preview. Raises DeckNotFoundError when sharing is closed."""
+        deck = await repository.get_shared(self.uow.session, deck_id)
+        if deck is None:
+            raise DeckNotFoundError
+        return deck
+
+    async def list_shared_cards(
+        self, deck_id: UUID, limit: int, offset: int
+    ) -> Page[SharedCardItemResult]:
+        """Read a page of shared words. Raises DeckNotFoundError."""
+        page = await card_repository.list_shared(self.uow.session, deck_id, limit, offset)
+        if page is None:
+            raise DeckNotFoundError
+        return page
+
+    async def get_shared_card(self, deck_id: UUID, card_id: UUID) -> SharedCardResult:
+        """Read learning content. Raises DeckNotFoundError or CardContentNotFoundError."""
+        card = await card_repository.get_shared_content(self.uow.session, deck_id, card_id)
+        if card is None:
+            raise CardContentNotFoundError
+        return SharedCardResult.model_validate(card, from_attributes=True)
+
+    async def clone_shared_deck(
+        self, user_id: UUID, deck_id: UUID, data: CreateDeckInput
+    ) -> DeckResult:
+        """Clone a shared deck with the requested name.
+
+        Raises DeckNotFoundError, DeckNameConflictError, DeckOwnerNotFoundError,
+        or InvalidDeckNameError.
+        """
+        source = await repository.lock_shared_source(self.uow.session, deck_id)
+        if source is None:
+            raise DeckNotFoundError
+        target = await repository.insert(self.uow.session, user_id, data.name)
+        await card_repository.copy_content(self.uow.session, source.id, target.id)
+        return self._deck_result(target)
 
     async def delete_deck(self, user_id: UUID, deck_id: UUID) -> None:
         """Remove an owned deck and its cards. Raises DeckNotFoundError."""

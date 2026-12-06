@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints
@@ -20,8 +20,12 @@ class CreateDeckInput(BaseModel):
     name: DeckName
 
 
+type LinkVisibility = Literal[DeckVisibility.PRIVATE, DeckVisibility.BY_LINK]
+
+
 class UpdateDeckInput(BaseModel):
     name: DeckName | None = None
+    visibility: LinkVisibility | None = None
 
 
 class DeckResult(BaseModel):
@@ -85,6 +89,20 @@ class MeaningResult(BaseModel):
     definition: str
     dictionary_name: str | None
     examples: list[ExampleResult]
+
+
+class SharedDeckResult(BaseModel):
+    id: UUID
+    name: str
+
+
+class SharedCardItemResult(BaseModel):
+    id: UUID
+    word: str
+
+
+class SharedCardResult(SharedCardItemResult):
+    meanings: list[MeaningResult]
 
 
 class CardProgress(BaseModel):

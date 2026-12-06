@@ -34,8 +34,8 @@ and are registered in `main.py`, never imported by services or workers.
 
 ## Visibility & Copying
 
-- Visibility is private/by_link/public; new decks are private. Foreign reads require authentication and current by_link/public visibility. Links use stable deck_id, no share_token; making private closes subsequent reads, reopening restores the same link.
+- Visibility is private/by_link/public; new decks are private. In BE-29, foreign reads require a confirmed account and current by_link visibility. Reading public decks is deferred until public sharing is implemented. Links use stable deck_id, no share_token; making private closes subsequent reads, reopening restores the same link.
 - Public catalog: public decks only, limit/offset pagination, case-insensitive name substring; empty query lists all, no matches returns an empty list.
 - Copy only words, meanings, examples and sources, never notes/tags/progress. Copied cards start new and unlearned. Copies are independent of later changes/deletion of the source or its owner.
-- A copied deck is private; use the source name with a sequence number on conflict. Copying into an owned target deck leaves its visibility unchanged; duplicate words return 409.
+- A copied deck is private. Require a name from the caller and return 409 on a duplicate name. The client can prefill the source name. Copying into an owned target deck leaves its visibility unchanged; duplicate words return 409.
 - Serialize the source visibility check with visibility changes and read a consistent content snapshot during copying. Deleting a deck closes its active practice sessions with a partial summary; coordinate through the owning workflow without introducing a decks → practice dependency cycle.

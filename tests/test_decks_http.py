@@ -1,12 +1,16 @@
-from asyncio import gather
+from asyncio import Event, Future, TaskGroup, gather, sleep, timeout
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid7
 
 import httpx
+import pytest
 from conftest import AuthHeaders, DecksAPI
-from sqlalchemy import update
+from sqlalchemy import text, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.modules.decks import card_repository, repository
+from src.modules.decks.dto import UpdateDeckInput
 from src.modules.decks.models import Card, CardMeaning, Deck, MeaningExample
 
 
@@ -427,3 +431,214 @@ async def test_cards_pagination_duplicate_conflict_legacy_rows_and_deletion(
     async with sessions() as session:
         assert await session.get(CardMeaning, UUID(meaning["id"])) is None
         assert await session.get(MeaningExample, UUID(meaning["examples"][0]["id"])) is None
+
+
+async def test_link_preview_and_independent_private_clones(decks_api: DecksAPI) -> None:
+    client, owner, reader, unconfirmed, sessions = decks_api
+    cards = await _cards_path(client, owner, "Крыніца")
+    path = cards.removesuffix("/cards/")
+    deck_id = path.split("/")[-1]
+    shared = f"{path}/shared"
+    listing = f"{shared}/cards/"
+    clone = f"{path}/clone"
+    meanings = [
+        {"definition": "Першае", "dictionary_name": "ТСБМ", "examples": ["Раз", "Два"]},
+        {"definition": "Другое", "examples": []},
+    ]
+    source = (
+        await client.post(cards, headers=owner, json={"word": "Слова", "meanings": meanings})
+    ).json()
+    detail = listing + source["id"]
+    async with sessions.begin() as session:
+        await session.execute(
+            update(Card)
+            .where(Card.id == UUID(source["id"]))
+            .values(
+                note="Асабістае",
+                learned_at=datetime.now(UTC),
+                next_review_at=datetime.now(UTC),
+                is_new=False,
+                repetitions=3,
+                interval=7,
+                ef=Decimal("2.6"),
+            )
+        )
+    for url in (shared, listing, detail):
+        assert (await client.get(url, headers=reader)).status_code == 404
+    clone_body = {"name": "Копія"}
+    assert (await client.post(clone, headers=reader, json=clone_body)).status_code == 404
+
+    for patch in ({"name": None, "visibility": "by_link"}, {"visibility": None}):
+        assert (await client.patch(path, headers=owner, json=patch)).status_code == 422
+    schemas = (await client.get("openapi.json")).json()["components"]["schemas"]
+    assert schemas["UpdateDeckRequest"]["minProperties"] == 1
+    name = "К" * 100
+    opened = await client.patch(path, headers=owner, json={"name": name, "visibility": "by_link"})
+    assert opened.json() == {"id": deck_id, "name": name, "visibility": "by_link"}
+    assert (await client.patch(path, headers=owner, json={"name": name})).json() == opened.json()
+
+    for url in (shared, listing, detail):
+        assert (await client.get(url)).status_code == 401
+        assert (await client.get(url, headers=unconfirmed)).status_code == 403
+    assert (await client.post(clone, json=clone_body)).status_code == 401
+    assert (await client.post(clone, headers=unconfirmed, json=clone_body)).status_code == 403
+    for body in ({}, {"name": " "}, {"name": "К" * 101}):
+        assert (await client.post(clone, headers=reader, json=body)).status_code == 422
+    assert (await client.get(shared, headers=reader)).json() == {"id": deck_id, "name": name}
+    assert (await client.get(listing, headers=reader)).json()["items"] == [
+        {"id": source["id"], "word": "Слова"}
+    ]
+    assert (await client.get(listing, params={"limit": 1, "offset": 1}, headers=reader)).json() == {
+        "items": [],
+        "total": 1,
+        "limit": 1,
+        "offset": 1,
+    }
+    assert (await client.get(detail, headers=reader)).json() == {
+        key: source[key] for key in ("id", "word", "meanings")
+    }
+    assert (await client.get(cards + source["id"], headers=reader)).status_code == 404
+    assert (
+        await client.patch(path, headers=reader, json={"visibility": "private"})
+    ).status_code == 404
+    assert (await client.delete(cards + source["id"], headers=reader)).status_code == 404
+    assert (await client.get("decks/", headers=reader)).json()["total"] == 0
+
+    first, second = await gather(
+        client.post(clone, headers=reader, json={"name": name}),
+        client.post(clone, headers=reader, json={"name": name.lower()}),
+    )
+    assert sorted((first.status_code, second.status_code)) == [201, 409]
+    copied_by_source_name = first if first.status_code == 201 else second
+    assert copied_by_source_name.json()["name"] == (
+        name if first.status_code == 201 else name.lower()
+    )
+    another_copy = await client.post(clone, headers=reader, json=clone_body)
+    assert another_copy.status_code == 201
+    assert another_copy.json()["name"] == clone_body["name"]
+    copies = [copied_by_source_name.json(), another_copy.json()]
+    assert len({deck_id, *(d["id"] for d in copies)}) == 3
+    for copied in copies:
+        assert copied["visibility"] == "private"
+        copied_cards = f"decks/{copied['id']}/cards/"
+        items = (await client.get(copied_cards, headers=reader)).json()["items"]
+        assert len(items) == 1
+        copied_path = copied_cards + items[0]["id"]
+        card = (await client.get(copied_path, headers=reader)).json()
+        assert card["id"] != source["id"]
+        assert card["word"] == source["word"]
+        assert card["note"] is card["learned_at"] is card["next_review_at"] is None
+        assert card["is_new"]
+        assert card["ef"] == "2.5"
+        assert card["interval"] == card["repetitions"] == 0
+        assert len(card["meanings"]) == 2
+        for old, new in zip(source["meanings"], card["meanings"], strict=True):
+            assert old["id"] != new["id"]
+            assert (old["definition"], old["dictionary_name"]) == (
+                new["definition"],
+                new["dictionary_name"],
+            )
+            for a, b in zip(old["examples"], new["examples"], strict=True):
+                assert a["id"] != b["id"]
+                assert a["text"] == b["text"]
+        assert (await client.get(listing + card["id"], headers=reader)).status_code == 404
+
+    meaning = source["meanings"][0]["id"]
+    changed = await client.patch(
+        f"{cards}{source['id']}/meanings/{meaning}", headers=owner, json={"definition": "Змена"}
+    )
+    assert changed.status_code == 200
+    closed = await client.patch(path, headers=owner, json={"visibility": "private"})
+    assert closed.json() == {"id": deck_id, "name": name, "visibility": "private"}
+    for url in (shared, listing, detail):
+        assert (await client.get(url, headers=reader)).status_code == 404
+    assert (await client.post(clone, headers=reader, json={"name": "Новая"})).status_code == 404
+    assert (await client.get("decks/", headers=reader)).json()["total"] == 2
+    assert (await client.get(copied_path, headers=reader)).json()["meanings"][0][
+        "definition"
+    ] == "Першае"
+    assert (await client.patch(path, headers=owner, json={"visibility": "by_link"})).is_success
+    assert (await client.get(detail, headers=reader)).json()["meanings"][0]["definition"] == "Змена"
+
+
+async def test_owner_can_clone_shared_deck_with_a_unique_name(decks_api: DecksAPI) -> None:
+    client, owner, _, _, _ = decks_api
+    cards = await _cards_path(client, owner, "Крыніца")
+    path = cards.removesuffix("/cards/")
+    clone = f"{path}/clone"
+    clone_body = {"name": "Копія"}
+    assert (await client.post(clone, headers=owner, json=clone_body)).status_code == 404
+    assert (await client.patch(path, headers=owner, json={"visibility": "by_link"})).is_success
+
+    conflict = await client.post(clone, headers=owner, json={"name": "КРЫНІЦА"})
+    assert conflict.status_code == 409
+    assert conflict.json() == {"detail": "A deck with this name already exists"}
+    assert (await client.get("decks/", headers=owner)).json()["total"] == 1
+
+    copied = await client.post(clone, headers=owner, json=clone_body)
+    assert copied.status_code == 201
+    assert copied.json()["id"] != path.split("/")[-1]
+    assert copied.json()["name"] == clone_body["name"]
+    assert copied.json()["visibility"] == "private"
+    assert (await client.get("decks/", headers=owner)).json()["total"] == 2
+
+
+async def test_clone_serializes_with_revocation(
+    decks_api: DecksAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, owner, reader, _, _ = decks_api
+    cards = await _cards_path(client, owner, "Спасылка")
+    path = cards.removesuffix("/cards/")
+    assert (await client.patch(path, headers=owner, json={"visibility": "by_link"})).is_success
+    assert (
+        await client.get(f"{path}/shared/cards/", params={"limit": 1}, headers=reader)
+    ).json() == {
+        "items": [],
+        "total": 0,
+        "limit": 1,
+        "offset": 0,
+    }
+    for word in ("Раз", "Два"):
+        assert (
+            await client.post(
+                cards, headers=owner, json={"word": word, "meanings": [{"definition": word}]}
+            )
+        ).is_success
+    copying = Event()
+    revoking: Future[int] = Future()
+    copy_content = card_repository.copy_content
+    update_owned = repository.update_owned
+
+    async def overlap_copy(session: AsyncSession, source_id: UUID, target_id: UUID) -> None:
+        copying.set()
+        revoker_pid = await revoking
+        # Wait for PostgreSQL itself to confirm the visibility writer is blocked by this clone.
+        blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+        while not await session.scalar(blocked, {"pid": revoker_pid}):  # noqa: ASYNC110
+            await sleep(0.01)
+        await copy_content(session, source_id, target_id)
+
+    async def revoke(
+        session: AsyncSession, user_id: UUID, deck_id: UUID, data: UpdateDeckInput
+    ) -> Deck | None:
+        revoking.set_result(await session.scalar(text("SELECT pg_backend_pid()")))
+        return await update_owned(session, user_id, deck_id, data)
+
+    monkeypatch.setattr(card_repository, "copy_content", overlap_copy)
+    monkeypatch.setattr(repository, "update_owned", revoke)
+    async with timeout(10), TaskGroup() as group:
+        cloned = group.create_task(
+            client.post(f"{path}/clone", headers=reader, json={"name": "Копія"})
+        )
+        await copying.wait()
+        closed = group.create_task(
+            client.patch(path, headers=owner, json={"visibility": "private"})
+        )
+    assert cloned.result().status_code == 201
+    assert closed.result().status_code == 200
+    copied_cards = f"decks/{cloned.result().json()['id']}/cards/"
+    assert (await client.get(copied_cards, headers=reader)).json()["total"] == 2
+    assert (
+        await client.post(f"{path}/clone", headers=reader, json={"name": "Новая"})
+    ).status_code == 404
+    assert (await client.get("decks/", headers=reader)).json()["total"] == 1
