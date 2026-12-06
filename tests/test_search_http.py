@@ -7,7 +7,6 @@ from uuid import uuid7
 import httpx
 import pytest
 from fastapi import Request
-from test_search_parser import FIXTURES
 
 from src import main
 from src.core.config import (
@@ -21,10 +20,10 @@ from src.core.config import (
 )
 from src.modules.auth.dependencies import get_current_user
 from src.modules.auth.errors import InvalidAccessError
-from src.modules.search.external import VerbumArticle
 from src.modules.search.parser import PARSER_VERSION
 from src.modules.search.verbum import VerbumClient
 from src.modules.users.dto import UserState
+from tests.verbum_support import load_article
 
 FIXTURE_NAMES = {
     "tsblm2022": "tsblm_alternatives",
@@ -64,9 +63,7 @@ class VerbumDouble:
 
         articles = (
             [
-                VerbumArticle.model_validate_json(
-                    (FIXTURES / f"{FIXTURE_NAMES[dictionary]}.json").read_bytes()
-                ).model_dump()
+                load_article(FIXTURE_NAMES[dictionary]).model_dump()
                 for dictionary in reversed(dictionaries)
             ]
             if page < 999

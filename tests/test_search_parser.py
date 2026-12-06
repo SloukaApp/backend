@@ -1,16 +1,9 @@
 """Regression cases from live Verbum responses captured on 2026-11-20."""
 
-from pathlib import Path
-
 from src.modules.search.external import VerbumArticle
 from src.modules.search.parser import parse_definitions, parse_synonym_entries, parse_translations
 from src.modules.search.parser.content import Example, Text
-
-FIXTURES = Path(__file__).parent / "fixtures" / "verbum"
-
-
-def load_article(name: str) -> VerbumArticle:
-    return VerbumArticle.model_validate_json((FIXTURES / f"{name}.json").read_bytes())
+from tests.verbum_support import load_article
 
 
 def test_homonym_index_does_not_create_translation() -> None:

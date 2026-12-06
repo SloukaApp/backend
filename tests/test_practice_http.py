@@ -4,14 +4,17 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid7
 
 import pytest
-from conftest import DecksAPI
 
 from src.modules.decks.models import Card
 from src.modules.practice import repository
+from tests.decks_support import DecksAPI
 
 
 async def test_practice_review_lifecycle_and_concurrency(decks_api: DecksAPI) -> None:
-    client, owner, other, unconfirmed, _ = decks_api
+    client = decks_api.client
+    owner = decks_api.owner
+    other = decks_api.other
+    unconfirmed = decks_api.unconfirmed
     deck = (await client.post("decks/", headers=owner, json={"name": "Practice"})).json()["id"]
     path = "practice/sessions/"
     start = {"deck_id": deck, "mode": "forward"}
@@ -76,7 +79,9 @@ async def test_practice_review_lifecycle_and_concurrency(decks_api: DecksAPI) ->
 async def test_practice_selection_and_late_answer(
     decks_api: DecksAPI, due_count: int, expected_new: int
 ) -> None:
-    client, owner, _, _, sessions = decks_api
+    client = decks_api.client
+    owner = decks_api.owner
+    sessions = decks_api.sessions
     deck = UUID(
         (await client.post("decks/", headers=owner, json={"name": "Selection"})).json()["id"]
     )
@@ -131,7 +136,9 @@ async def test_practice_selection_and_late_answer(
 async def test_answer_rollback_and_openapi(
     decks_api: DecksAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, owner, _, _, sessions = decks_api
+    client = decks_api.client
+    owner = decks_api.owner
+    sessions = decks_api.sessions
     schemas = (await client.get("openapi.json")).json()["components"]["schemas"]
     assert schemas["PracticeMode"]["enum"] == ["forward", "reverse"]
     assert schemas["ReviewGrade"]["enum"] == [1, 2, 4, 5]
@@ -165,7 +172,8 @@ async def test_answer_rollback_and_openapi(
 
 
 async def test_last_available_card_completes_session_after_deletion(decks_api: DecksAPI) -> None:
-    client, owner, _, _, _ = decks_api
+    client = decks_api.client
+    owner = decks_api.owner
     deck = (await client.post("decks/", headers=owner, json={"name": "Deletion"})).json()["id"]
     for word in ("first", "second"):
         created = await client.post(
