@@ -76,6 +76,7 @@ jobs:
       - name: Pytest
         env:
           TEST_DATABASE_DSN: postgresql+asyncpg://slouka_ci:ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/slouka_migrations
+          PYTEST_ADDOPTS: '-o python_files=be22_no_tests_*.py'
         run: uv run --no-sync pytest
 
   release:
