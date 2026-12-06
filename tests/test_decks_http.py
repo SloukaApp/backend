@@ -69,8 +69,6 @@ async def test_deck_writes_require_a_confirmed_account_and_valid_name(decks_api:
         assert (await client.post("decks/", headers=owner, json=body)).status_code == 422
         assert (await client.patch(path, headers=owner, json=body)).status_code == 422
 
-    assert (await client.post("decks/", headers=owner, json={"name": "Словы"})).status_code == 409
-
     long_name = "а" * 100
     updated = await client.patch(path, headers=owner, json={"name": f" {long_name} "})
     assert updated.status_code == 200

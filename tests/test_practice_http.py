@@ -76,7 +76,7 @@ async def test_practice_review_lifecycle_and_concurrency(decks_api: DecksAPI) ->
 
 
 @pytest.mark.parametrize(("due_count", "expected_new"), [(2, 10), (14, 6)])
-async def test_practice_selection_and_late_answer(
+async def test_practice_selection_applies_due_and_new_limits(
     decks_api: DecksAPI, due_count: int, expected_new: int
 ) -> None:
     client = decks_api.client
@@ -107,6 +107,24 @@ async def test_practice_selection_and_late_answer(
         f"new{i}" for i in range(expected_new)
     ]
     assert [item["content"]["word"] for item in session["cards"]] == expected
+
+
+async def test_late_answer_updates_interrupted_session_once(decks_api: DecksAPI) -> None:
+    client = decks_api.client
+    owner = decks_api.owner
+    response = await client.post("decks/", headers=owner, json={"name": "Late answer"})
+    assert response.status_code == 201
+    deck = response.json()["id"]
+    for word in ("first", "second"):
+        created = await client.post(
+            f"decks/{deck}/cards/",
+            headers=owner,
+            json={"word": word, "meanings": [{"definition": word}]},
+        )
+        assert created.status_code == 201
+
+    start = {"deck_id": deck, "mode": "forward"}
+    session = (await client.post("practice/sessions/", headers=owner, json=start)).json()
     path = f"practice/sessions/{session['id']}"
     interrupted = (await client.post(path + "/finish", headers=owner)).json()
     assert interrupted["finish_reason"] == "interrupted"

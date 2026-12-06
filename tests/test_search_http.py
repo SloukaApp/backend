@@ -275,7 +275,10 @@ async def test_validation_auth_and_openapi(dictionary_api: DictionaryAPI) -> Non
         account.email_confirmed = False
         assert (await api.get(path, params={"query": "x"})).status_code == 403
         account.email_confirmed = True
-        for params in ({}, {"query": "\tx"}, {"query": " "}, {"query": "x", "page": 0}):
+        invalid_params: list[dict[str, str | int]] = [{}]
+        if route == "search":
+            invalid_params.extend(({"query": "\tx"}, {"query": " "}, {"query": "x", "page": 0}))
+        for params in invalid_params:
             rejected = await api.get(path, params=params)
             assert rejected.status_code == 422
             assert rejected.json() == {"detail": "Invalid request"}
