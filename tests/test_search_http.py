@@ -1,5 +1,6 @@
 import json
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import uuid7
@@ -7,12 +8,14 @@ from uuid import uuid7
 import httpx
 import pytest
 from fastapi import Request
+from redis.asyncio import Redis
 
 from src import main
 from src.core.config import (
     AppConfig,
     CacheConfig,
     LoggingConfig,
+    RateLimitConfig,
     RedisConfig,
     Settings,
     VerbumConfig,
@@ -96,10 +99,8 @@ type DictionaryAPI = tuple[httpx.AsyncClient, Settings, RedisDouble, VerbumDoubl
 
 
 @pytest.fixture
-async def dictionary_api(
-    monkeypatch: pytest.MonkeyPatch,
-) -> AsyncIterator[DictionaryAPI]:
-    settings = Settings.model_construct(
+def dictionary_settings() -> Settings:
+    return Settings.model_construct(
         app=AppConfig(),
         logging=LoggingConfig(),
         redis=RedisConfig.model_validate({"dsn": "redis://localhost:6379"}),
@@ -108,6 +109,12 @@ async def dictionary_api(
             dictionary_ids=("tsbm", "klyshka", "rbs10", "tsblm2022"), max_retries=0
         ),
     )
+
+
+@asynccontextmanager
+async def _dictionary_api(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, redis: Redis | RedisDouble
+) -> AsyncIterator[tuple[httpx.AsyncClient, VerbumDouble, UserState]]:
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     app = main.create_app()
     account = UserState(
@@ -129,7 +136,6 @@ async def dictionary_api(
 
     app.dependency_overrides[get_current_user] = current_user
     app.dependency_overrides[get_settings] = lambda: settings
-    redis = RedisDouble()
     upstream = VerbumDouble()
     app.state.redis = redis
     async with httpx.AsyncClient(transport=httpx.MockTransport(upstream.respond)) as verbum:
@@ -139,7 +145,16 @@ async def dictionary_api(
             base_url="http://test",
             headers={"Authorization": "Bearer test"},
         ) as api:
-            yield api, settings, redis, upstream, account
+            yield api, upstream, account
+
+
+@pytest.fixture
+async def dictionary_api(
+    monkeypatch: pytest.MonkeyPatch, dictionary_settings: Settings
+) -> AsyncIterator[DictionaryAPI]:
+    redis = RedisDouble()
+    async with _dictionary_api(monkeypatch, dictionary_settings, redis) as (api, upstream, account):
+        yield api, dictionary_settings, redis, upstream, account
 
 
 async def test_routes_and_independent_pages(dictionary_api: DictionaryAPI) -> None:
@@ -235,6 +250,28 @@ async def test_search_checks_route_ip_budget_on_cache_hits(dictionary_api: Dicti
         search_budgets,
         (1, f"{prefix}api:ip:127.0.0.1", 60, 60),
     ]
+
+
+async def test_search_cache_hit_consumes_redis_rate_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    dictionary_settings: Settings,
+    redis_test_server: tuple[Redis, RedisConfig],
+) -> None:
+    redis, redis_config = redis_test_server
+    dictionary_settings.redis = redis_config
+    dictionary_settings.rate_limit = RateLimitConfig(search_ip_max_requests=2)
+    params = {"query": "хутка"}
+
+    async with _dictionary_api(monkeypatch, dictionary_settings, redis) as (api, upstream, _):
+        first = await api.get("/api/v1/search", params=params)
+        cached = await api.get("/api/v1/search", params=params)
+        blocked = await api.get("/api/v1/search", params=params)
+
+        assert first.status_code == cached.status_code == 200
+        assert cached.json() == first.json()
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) > 0
+        assert len(upstream.calls) == 1
 
 
 async def test_disabled_operation_skips_upstream(dictionary_api: DictionaryAPI) -> None:

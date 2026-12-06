@@ -80,8 +80,20 @@ uv run pytest
 ```
 
 PR в `main` запускает эти проверки. Если push или PR меняет только Markdown-файлы,
-пайплайн пропускается; ручной запуск остаётся доступен. Отсутствие собранных тестов в CI пока
-допускается с предупреждением.
+пайплайн пропускается. Ручной запуск остаётся доступен.
+
+Для локальной проверки лимитера с тем же образом Redis, что в CI и production:
+
+```bash
+docker run --rm -d --name slouka-test-redis -p 127.0.0.1:56379:6379 redis:7.4.9-bookworm
+docker exec slouka-test-redis redis-cli ping
+TEST_REDIS_DSN=redis://127.0.0.1:56379/0 make test
+docker stop slouka-test-redis
+```
+
+Запускайте тесты после ответа `PONG`. Локально без `TEST_REDIS_DSN` проверки
+с настоящим Redis пропускаются. В CI отсутствие DSN приводит к падению тестов.
+Если DSN задан, недоступный Redis приводит к падению и локально, и в CI.
 
 ## Production и деплой
 
@@ -245,6 +257,26 @@ HTTPS-сертификаты получает и продлевает Traefik; �
 TTL задаёт `CACHE__TTL_DAYS` (минимум 30 суток). Некорректный ответ Verbum даёт 502.
 Если словари операции отключены, Verbum временно недоступен или произошёл отказ Redis,
 API возвращает 503.
+
+### Проверка лимита поиска в Postman
+
+После `make up` запустите отдельный API на порту 8001. Команда задаёт лимит поиска
+в два запроса за 10 секунд и общий лимит в 60 запросов за 60 секунд.
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.override.yaml run \
+  --rm -d --name slouka-postman-api -p 127.0.0.1:8001:8000 \
+  -e REDIS__KEY_PREFIX=slouka-postman \
+  -e RATE_LIMIT__SEARCH_IP_MAX_REQUESTS=2 -e RATE_LIMIT__SEARCH_IP_WINDOW_SECONDS=10 \
+  -e RATE_LIMIT__API_IP_MAX_REQUESTS=60 -e RATE_LIMIT__API_IP_WINDOW_SECONDS=60 backend
+```
+
+В Postman используйте Bearer access token подтверждённого аккаунта. Отправьте с
+одного IP три одинаковых `GET http://127.0.0.1:8001/api/v1/search?query=замак`
+подряд без пауз. Первые два ответа должны вернуть `200`, третий — `429` с
+положительным `Retry-After`. Подождите указанное в заголовке число секунд и
+повторите запрос. Ожидается `200`. Перед повторным прогоном дайте пройти 20 секунд
+без запросов поиска с этого IP. Остановите стенд командой `docker stop slouka-postman-api`.
 
 Схемы маршрутов доступны в `/api/v1/openapi.json`.
 [Правила модуля search](src/modules/search/AGENTS.md).

@@ -1,0 +1,70 @@
+import asyncio
+
+import pytest
+from redis.asyncio import Redis
+
+from src.core.config import RedisConfig
+from src.core.errors import RateLimitExceededError
+from src.core.rate_limit import RateLimiter
+
+
+async def test_last_allowed_request_and_recovery(
+    redis_test_server: tuple[Redis, RedisConfig],
+) -> None:
+    redis, config = redis_test_server
+    limiter = RateLimiter(redis, config.key_prefix)
+    budgets = [("search", 2, 2)]
+
+    await limiter.check_many(budgets)
+    await limiter.check_many(budgets)
+    with pytest.raises(RateLimitExceededError) as denied:
+        await limiter.check_many(budgets)
+
+    retry_after = denied.value.retry_after_seconds
+    assert 0 < retry_after <= 4
+    await asyncio.sleep(retry_after)
+    await limiter.check_many(budgets)
+
+
+async def test_previous_window_still_counts_after_rollover(
+    redis_test_server: tuple[Redis, RedisConfig],
+) -> None:
+    redis, config = redis_test_server
+    limiter = RateLimiter(redis, config.key_prefix)
+    window = 60
+    seconds, micros = await redis.time()
+    remaining = window - (seconds % window + micros / 1_000_000)
+    if remaining < 1:
+        await asyncio.sleep(remaining + 0.01)
+        seconds, _ = await redis.time()
+    interval = seconds // window
+
+    # Seed a request accepted in the previous interval and one old enough to ignore.
+    for subject, stored_interval in (("previous", interval - 1), ("older", interval - 2)):
+        key = f"{config.key_prefix}:rate_limit:{{rate_limit}}:{subject}"
+        await redis.hset(key, mapping={"interval": stored_interval, "current": 1, "previous": 0})
+        await redis.expire(key, 2 * window)
+
+    with pytest.raises(RateLimitExceededError) as denied:
+        await limiter.check_many([("previous", window, 1)])
+    assert 0 < denied.value.retry_after_seconds <= window
+    await limiter.check_many([("older", window, 1)])
+
+
+@pytest.mark.parametrize("exhausted_first", [True, False])
+async def test_denial_preserves_other_budget(
+    redis_test_server: tuple[Redis, RedisConfig], exhausted_first: bool
+) -> None:
+    redis, config = redis_test_server
+    limiter = RateLimiter(redis, config.key_prefix)
+    exhausted = ("exhausted", 60, 1)
+    available = ("available", 60, 2)
+    await limiter.check_many([exhausted, available])
+
+    budgets = [exhausted, available] if exhausted_first else [available, exhausted]
+    with pytest.raises(RateLimitExceededError):
+        await limiter.check_many(budgets)
+
+    await limiter.check_many([available])
+    with pytest.raises(RateLimitExceededError):
+        await limiter.check_many([available])

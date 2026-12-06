@@ -7,10 +7,13 @@ from uuid import UUID, uuid7
 
 import httpx
 import pytest
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import delete
 
 from src import main
-from src.core.config import Settings, get_settings
+from src.core.config import RedisConfig, Settings, get_settings
+from src.core.redis import build_redis
 from src.core.uow import UnitOfWork
 from src.modules.auth.domain import encode_access
 from src.modules.decks.models import Deck
@@ -18,6 +21,30 @@ from src.modules.users.dto import CreateUserInput
 from src.modules.users.models import User
 from src.modules.users.service import UsersService
 from tests.decks_support import AuthHeaders, DecksAPI
+
+
+@pytest.fixture
+async def redis_test_server() -> AsyncIterator[tuple[Redis, RedisConfig]]:
+    dsn = getenv("TEST_REDIS_DSN")
+    if not dsn:
+        message = "TEST_REDIS_DSN must point to a test Redis server"
+        if getenv("CI", "").lower() == "true":
+            pytest.fail(message)
+        pytest.skip(message)
+
+    config = RedisConfig.model_validate({"dsn": dsn, "key_prefix": f"slouka-test-{uuid7()}"})
+    async with build_redis(config) as redis:
+        try:
+            await redis.ping()
+        except RedisError:
+            pytest.fail("Redis configured by TEST_REDIS_DSN is unavailable", pytrace=False)
+
+        try:
+            yield redis, config
+        finally:
+            keys = [key async for key in redis.scan_iter(match=f"{config.key_prefix}:*")]
+            if keys:
+                await redis.delete(*keys)
 
 
 @pytest.fixture

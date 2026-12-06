@@ -38,6 +38,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7.4.9-bookworm
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
 
     steps:
       - name: Checkout
@@ -76,6 +85,7 @@ jobs:
       - name: Pytest
         env:
           TEST_DATABASE_DSN: postgresql+asyncpg://slouka_ci:ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/slouka_migrations
+          TEST_REDIS_DSN: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
         run: uv run --no-sync pytest
 
   release:
