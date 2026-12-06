@@ -1,7 +1,6 @@
-from test_search_parser import load_article
-
 from src.modules.search.external import VerbumArticle
 from src.modules.search.projections import search_entries, synonyms_entries, translate_entries
+from tests.verbum_support import load_article
 
 
 def test_definitions_keep_variants_grammar_and_sections() -> None:

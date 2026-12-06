@@ -8,7 +8,6 @@ from uuid import UUID, uuid7
 import httpx
 import pytest
 from sqlalchemy import delete
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src import main
 from src.core.config import Settings, get_settings
@@ -18,11 +17,7 @@ from src.modules.decks.models import Deck
 from src.modules.users.dto import CreateUserInput
 from src.modules.users.models import User
 from src.modules.users.service import UsersService
-
-type AuthHeaders = dict[str, str]
-type DecksAPI = tuple[
-    httpx.AsyncClient, AuthHeaders, AuthHeaders, AuthHeaders, async_sessionmaker[AsyncSession]
-]
+from tests.decks_support import AuthHeaders, DecksAPI
 
 
 @pytest.fixture
@@ -72,7 +67,14 @@ async def decks_api(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[DecksAPI]:
                 user_ids.append(account.id)
 
         try:
-            yield client, headers(user_ids[0]), headers(user_ids[1]), headers(user_ids[2]), sessions
+            owner_id, other_id, unconfirmed_id = user_ids
+            yield DecksAPI(
+                client=client,
+                owner=headers(owner_id),
+                other=headers(other_id),
+                unconfirmed=headers(unconfirmed_id),
+                sessions=sessions,
+            )
         finally:
             async with sessions.begin() as session:
                 await session.execute(delete(Deck).where(Deck.user_id.in_(user_ids)))
