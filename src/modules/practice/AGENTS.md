@@ -17,7 +17,7 @@ and are registered in `main.py`, never imported by services or workers.
 
 ## Scheduling
 
-- `domain.py` scheduling, pure function of prior state + grade + acceptance time. Grades 1, 2, 4, 5 (3 intentionally absent; anything else 422); success = 4 or 5. Below threshold: `repetitions=0`, `interval=1`. Else `repetitions++`; first success 1 day, second 6, then `interval = (prev_interval * old_EF).to_integral_value(rounding=ROUND_HALF_UP)` — `round()` is banker's and forbidden; never mix `Decimal` and `float` in one expression. Every grade: `EF = max(1.3, old_EF + 0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))` with `old_EF`. `next_review_at = accepted_at + interval * 24h`. Clear "new" on any first grade; set `learned_at` on first success after creation. Later failures preserve it.
+- `domain.py` scheduling, pure function of prior state + grade + acceptance time. Grades 1, 2, 4, 5 (3 intentionally absent; anything else 422); success = 4 or 5. Below threshold: `repetitions=0`, `interval=1`. Else `repetitions++`; first success 1 day, second 6, then `interval = min(365, (prev_interval * old_EF).to_integral_value(rounding=ROUND_HALF_UP))` — `round()` is banker's and forbidden; never mix `Decimal` and `float` in one expression. Every grade: `EF = max(1.3, old_EF + 0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))` with `old_EF`. Use the same capped interval for storage and `next_review_at = accepted_at + interval * 24h`. The cap leaves EF and repetition updates unchanged. Clear "new" on any first grade; set `learned_at` on first success after creation. Later failures preserve it.
 
 ## Session Composition & Answers
 

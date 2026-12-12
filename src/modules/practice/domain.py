@@ -3,6 +3,8 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from enum import IntEnum, StrEnum
 
+MAX_INTERVAL_DAYS = 365
+
 
 class ReviewGrade(IntEnum):
     AGAIN = 1
@@ -50,7 +52,7 @@ def calculate_sm2(previous: LearningState, grade: int, accepted_at: datetime) ->
         interval = 6
     elif repetitions >= 3:
         days = previous.interval * previous.ef
-        interval = int(days.to_integral_value(rounding=ROUND_HALF_UP))
+        interval = min(MAX_INTERVAL_DAYS, int(days.to_integral_value(rounding=ROUND_HALF_UP)))
 
     distance_from_easy = ReviewGrade.EASY - review_grade
     penalty = distance_from_easy * (Decimal("0.08") + distance_from_easy * Decimal("0.02"))
