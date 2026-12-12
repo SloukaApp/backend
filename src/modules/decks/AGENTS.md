@@ -32,6 +32,7 @@ and are registered in `main.py`, never imported by services or workers.
 
 ## Visibility & Copying
 
+- Both `UpdateDeckRequest` and `UpdateDeckInput` require at least one of `name` or `visibility`. Reject explicit nulls and unknown fields. Preserve omitted values.
 - New decks are `private`. PATCH accepts `private` or `by_link`. Shared reads and cloning require a confirmed account and current `by_link` visibility. Links use the stable `deck_id` without a separate token. Switching to private closes access. Reopening restores the same link.
 - Copy only words, meanings, examples and sources, never notes/tags/progress. Copied cards start new and unlearned. Copies are independent of later changes/deletion of the source or its owner.
 - A copied deck is private. Require a name from the caller and return 409 on a duplicate name. The client can prefill the source name.

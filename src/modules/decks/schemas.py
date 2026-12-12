@@ -1,14 +1,20 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from src.core.schemas import PaginationParams
 from src.modules.decks.domain import DeckVisibility
-from src.modules.decks.dto import CardWord, DeckName, LinkVisibility, NonBlankContent, NoteMarkdown
+from src.modules.decks.dto import (
+    CardWord,
+    DeckName,
+    LinkVisibility,
+    NonBlankContent,
+    NoteMarkdown,
+    UpdateDeckInput,
+)
 
 
 class CreateDeckRequest(BaseModel):
@@ -17,19 +23,11 @@ class CreateDeckRequest(BaseModel):
     name: DeckName
 
 
-class UpdateDeckRequest(BaseModel):
+class UpdateDeckRequest(UpdateDeckInput):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"minProperties": 1})
 
     name: DeckName | SkipJsonSchema[None] = None
     visibility: LinkVisibility | SkipJsonSchema[None] = None
-
-    @model_validator(mode="after")
-    def validate_patch(self) -> Self:
-        if not self.model_fields_set or any(
-            getattr(self, key) is None for key in self.model_fields_set
-        ):
-            raise ValueError("Supply at least one field and omit unused fields")
-        return self
 
 
 class DeckPaginationParams(PaginationParams):

@@ -1,9 +1,9 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from src.core.schemas import Page
 from src.modules.decks.domain import MAX_DECK_NAME_LENGTH, DeckVisibility
@@ -24,8 +24,18 @@ type LinkVisibility = Literal[DeckVisibility.PRIVATE, DeckVisibility.BY_LINK]
 
 
 class UpdateDeckInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: DeckName | None = None
     visibility: LinkVisibility | None = None
+
+    @model_validator(mode="after")
+    def validate_patch(self) -> Self:
+        if not self.model_fields_set or any(
+            getattr(self, key) is None for key in self.model_fields_set
+        ):
+            raise ValueError("Supply at least one field and omit unused fields")
+        return self
 
 
 class DeckResult(BaseModel):

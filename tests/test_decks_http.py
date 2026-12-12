@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import UUID, uuid7
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +12,15 @@ from src.modules.decks import card_repository, repository
 from src.modules.decks.dto import UpdateDeckInput
 from src.modules.decks.models import Card, CardMeaning, Deck, MeaningExample
 from tests.decks_support import DecksAPI, create_deck_cards_path
+
+
+@pytest.mark.parametrize(
+    "data",
+    [{}, {"visibility": None}, {"name": None, "visibility": "by_link"}, {"name": "a", "extra": 1}],
+)
+def test_deck_update_dto_rejects_empty_null_and_unknown_fields(data: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        UpdateDeckInput.model_validate(data)
 
 
 async def test_deck_creation_and_rename_enforce_per_owner_names(decks_api: DecksAPI) -> None:
