@@ -18,12 +18,8 @@ CurrentUserDep = Annotated[UserState, Depends(get_current_user)]
     response_model=ProfileResponse,
     responses=error_responses(status.HTTP_401_UNAUTHORIZED),
 )
-async def read_profile(
-    user: CurrentUserDep, service: UsersServiceDep, uow: UoWDep
-) -> ProfileResponse:
-    async with uow:
-        result = await service.get_account(user.id)
-        return ProfileResponse(**result.model_dump())
+async def read_profile(user: CurrentUserDep) -> ProfileResponse:
+    return ProfileResponse(**user.model_dump())
 
 
 @router.patch(

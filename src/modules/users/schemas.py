@@ -1,7 +1,7 @@
 from datetime import datetime, time
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.modules.users.dto import Timezone
 
@@ -20,5 +20,5 @@ class ProfileResponse(BaseModel):
 
 class UpdateProfileRequest(BaseModel):
     timezone: Timezone = None
-    reminders_enabled: bool | None = None
+    reminders_enabled: bool = Field(default_factory=bool)
     reminder_time: time | None = None

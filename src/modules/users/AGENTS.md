@@ -23,7 +23,7 @@ and are registered in `main.py`, never imported by services or workers.
 - Store email confirmation state, onboarding completion, IANA timezone and reminder settings in `users`; no separate consent/settings tables. Completing onboarding is idempotent and persists across logins.
 - `GET /users/me` returns the authenticated profile. `POST /users/me/onboarding` marks onboarding complete. Both return the current profile.
 - `PATCH /users/me` preserves omitted fields. A timezone must be a valid IANA name. Store reminder time as local time without a UTC offset. Enabling reminders requires both values in the resulting profile. Either value can be cleared with `null` when reminders are disabled. Invalid combinations return `422`.
-- These fields store preferences. Push delivery is planned separately.
+- `reminders_enabled` may be omitted but cannot be null. Forward only explicitly supplied PATCH fields to the service. These fields store preferences. Push delivery is planned separately.
 
 ## Planned Capabilities
 
