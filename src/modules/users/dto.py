@@ -13,7 +13,7 @@ Timezone = Annotated[str | None, AfterValidator(validate_timezone)]
 
 class CreateUserInput(BaseModel):
     email: Email
-    password: Password
+    password: Password = Field(repr=False)
     consent: Literal[True]
     consent_version: str = Field(min_length=1, max_length=100, pattern=r"\S")
 
