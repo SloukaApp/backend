@@ -36,13 +36,14 @@ migrations/
 | `decks` | Decks/cards, stored learning state, link sharing and cloning | [decks/AGENTS.md](src/modules/decks/AGENTS.md) |
 | `mail` | Email formatting, SMTP delivery and retries | [mail/AGENTS.md](src/modules/mail/AGENTS.md) |
 | `practice` | Sessions, accepted answers and scheduling calculations | [practice/AGENTS.md](src/modules/practice/AGENTS.md) |
+| `stats` | Streaks and monthly activity from accepted practice reviews | [stats/AGENTS.md](src/modules/stats/AGENTS.md) |
 | `search` | Verbum dictionary search, parsing and cache | [search/AGENTS.md](src/modules/search/AGENTS.md) |
 
 Read the local rules of each module affected by a change, including cross-module workflows. The worker coordinates auth email delivery. It obtains a reservation through `AuthService` and passes the prepared message to `MailService` after the database scope closes.
 
 ### Planned Capabilities
 
-Keep `stats`, `settings`, `notifications` and `exercises` as future modules until needed. Profile settings currently live in `users`. Deck tags and progress reset are planned within `decks`.
+Keep `settings`, `notifications` and `exercises` as future modules until needed. Profile settings currently live in `users`. Deck tags and progress reset are planned within `decks`.
 
 `auth` already owns `devices` (authorization sessions). Future `notifications` owns `push_subscriptions` linked by `device_id`, plus delivery records. Keep push tokens, permission and push-disable state on the subscription. Notifications must verify account and device authorization through public auth operations before sending. Auth must never call notifications. Disabling push never revokes authorization.
 

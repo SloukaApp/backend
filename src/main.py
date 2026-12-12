@@ -24,6 +24,7 @@ from src.modules.practice.router import router as practice_router
 from src.modules.search import http_errors as search_http
 from src.modules.search.router import router as search_router
 from src.modules.search.verbum import VerbumClient
+from src.modules.stats.router import router as stats_router
 from src.modules.users import http_errors as users_http
 from src.modules.users.router import router as users_router
 from src.worker.broker import build_broker
@@ -111,5 +112,6 @@ def create_app() -> FastAPI:
     api_router.include_router(decks_router)
     api_router.include_router(practice_router)
     api_router.include_router(search_router)
+    api_router.include_router(stats_router)
     app.include_router(api_router)
     return app

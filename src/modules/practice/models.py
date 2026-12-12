@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid7
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, Numeric, UniqueConstraint
+from sqlalchemy import CheckConstraint, Enum, ForeignKey, Index, Numeric, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.db import BaseModel
@@ -74,6 +74,7 @@ class Review(BaseModel):
     learned_at: Mapped[datetime | None]
     next_review_at: Mapped[datetime]
     __table_args__ = (
+        Index("ix_practice_reviews_user_id_accepted_at", "user_id", "accepted_at"),
         UniqueConstraint("user_id", "event_id"),
         CheckConstraint("grade IN (1,2,4,5)", name="grade"),
     )

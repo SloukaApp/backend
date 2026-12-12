@@ -26,8 +26,9 @@ and are registered in `main.py`, never imported by services or workers.
 - Check ownership and membership using `session_card_id` within the requested session. The session supplies the mode. A second event ID for an answered item returns 409. Looking at a card without an accepted grade is not a review or activity. Changes from another device do not invalidate an otherwise valid answer; apply it to current locked state.
 - Deleting a deck finishes its active sessions with partial summaries. Finished sessions never resume; valid late answers update their original summary. Persist historical card IDs and each answer's resulting state so retries remain recognizable after deletion and subsequent reviews.
 
+The stats repository reads accepted reviews, session membership and modes directly for its read-only projection. Practice never calls stats or updates streak counters.
+
 ## Planned Capabilities
 
 - Once decks supports tags, filter by selected deck tags before applying session limits.
 - Progress reset belongs to decks. Preserve history and set `learned_at` on the first success after reset. Auxiliary exercises must leave scheduling, new status and `learned_at` unchanged.
-- Future statistics count only accepted review answers, using the original acceptance time and session mode.
