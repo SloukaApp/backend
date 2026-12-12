@@ -19,8 +19,11 @@ uv sync
 cp -n .env.template .env
 ```
 
-В `.env` задайте пароль PostgreSQL в `DB__PASSWORD` и `DB__DSN`, укажите
-`PGADMIN_DEFAULT_EMAIL` и `PGADMIN_DEFAULT_PASSWORD`. Для `AUTH__JWT_SECRET`
+В `.env` задайте пароль PostgreSQL в `DB__PASSWORD` и `DB__DSN`. Если в пароле есть
+спецсимволы, закодируйте их в URL (например, `@` → `%40`) и задайте также
+`DB__CONTAINER_DSN` с узлом `database:5432`. В `DB__PASSWORD` оставьте исходный пароль.
+
+Укажите `PGADMIN_DEFAULT_EMAIL` и `PGADMIN_DEFAULT_PASSWORD`. Для `AUTH__JWT_SECRET`
 и `AUTH__CONFIRMATION_SECRET` сгенерируйте два разных значения, выполнив команду дважды.
 
 ```bash

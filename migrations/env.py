@@ -22,7 +22,8 @@ registered_models = (users_models, auth_models, decks_models, practice_models)
 target_metadata = BaseModel.metadata
 
 db_settings = DatabaseSettings()  # pyright: ignore[reportCallIssue]
-config.set_main_option("sqlalchemy.url", db_settings.db.url)
+# ConfigParser interprets percent signs before SQLAlchemy receives the URL.
+config.set_main_option("sqlalchemy.url", db_settings.db.url.replace("%", "%%"))
 
 
 def run_migrations_offline() -> None:

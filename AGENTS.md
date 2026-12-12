@@ -158,6 +158,8 @@ async with uow:
 
 ## Migrations
 
+- Pass URL-encoded credentials in `DB__DSN` and Compose’s `DB__CONTAINER_DSN`. Keep the raw password in `DB__PASSWORD`. Escape `%` as `%%` only when passing the URL to Alembic’s `set_main_option` so SQLAlchemy receives the original DSN.
+
 - Every database schema change uses Alembic, including indexes, constraints, functions, and triggers. Python-only changes need no migration. Keep mappings and DB schema aligned, including composite unique keys referenced by foreign keys. Never edit migrations already applied elsewhere.
 - For schema/migration changes, run the following cycle against a dedicated disposable database, never production or a shared development database:
 
