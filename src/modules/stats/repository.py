@@ -1,4 +1,5 @@
 from calendar import monthrange
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -76,3 +77,14 @@ async def activity_dates(
     async for batch in timestamps.partitions():
         days.update(at.astimezone(zone).date() for at in batch)
     return sorted(day for day in days if month_start <= day <= last)
+
+
+async def daily_review_counts(
+    session: AsyncSession, user_id: UUID, zone: ZoneInfo, now: datetime
+) -> Counter[date]:
+    query = _reviews(user_id, now).execution_options(yield_per=10_000)
+    counts: Counter[date] = Counter()
+    timestamps = await session.stream_scalars(query)
+    async for batch in timestamps.partitions():
+        counts.update(at.astimezone(zone).date() for at in batch)
+    return counts

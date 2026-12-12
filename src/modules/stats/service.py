@@ -4,7 +4,8 @@ from zoneinfo import ZoneInfo
 
 from src.core.uow import UnitOfWork
 from src.modules.stats import repository
-from src.modules.stats.dto import ActivityCalendar, CurrentStreak
+from src.modules.stats.domain import summarize
+from src.modules.stats.dto import ActivityCalendar, CurrentStreak, StatsSummary
 
 
 class StatsService:
@@ -39,3 +40,9 @@ class StatsService:
             timezone=zone,
             active_dates=days,
         )
+
+    async def summary(self, user_id: UUID, timezone: str | None) -> StatsSummary:
+        zone = ZoneInfo(timezone or "UTC")
+        now = datetime.now(UTC)
+        counts = await repository.daily_review_counts(self.uow.session, user_id, zone, now)
+        return summarize(counts, now.astimezone(zone).date(), zone.key)

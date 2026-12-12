@@ -6,7 +6,11 @@ from src.core.dependencies import UoWDep
 from src.core.http_errors import error_responses
 from src.modules.auth.dependencies import ConfirmedUserDep
 from src.modules.stats.dependencies import StatsServiceDep
-from src.modules.stats.schemas import ActivityCalendarResponse, CurrentStreakResponse
+from src.modules.stats.schemas import (
+    ActivityCalendarResponse,
+    CurrentStreakResponse,
+    StatsSummaryResponse,
+)
 
 router = APIRouter(
     prefix="/stats",
@@ -41,3 +45,17 @@ async def get_activity_calendar(
     async with uow:
         result = await service.calendar(user.id, user.timezone, year, month)
         return ActivityCalendarResponse(**result.model_dump())
+
+
+@router.get("/summary", response_model=StatsSummaryResponse)
+async def get_stats_summary(
+    user: ConfirmedUserDep, service: StatsServiceDep, uow: UoWDep
+) -> StatsSummaryResponse:
+    """Count each accepted forward or reverse answer once, regardless of grade.
+
+    Streaks count distinct local days in the current profile timezone.
+    Empty histories have zero streaks and review counts.
+    """
+    async with uow:
+        result = await service.summary(user.id, user.timezone)
+        return StatsSummaryResponse(**result.model_dump())

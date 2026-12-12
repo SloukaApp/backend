@@ -18,3 +18,15 @@ class ActivityCalendarResponse(BaseModel):
     today: date = Field(description="Current local date, independent of the selected month")
     timezone: str = Field(description="Current profile IANA zone, defaulting to UTC")
     active_dates: list[date] = Field(description="Distinct active dates in ascending order")
+
+
+class StatsSummaryResponse(CurrentStreakResponse):
+    best_streak: int = Field(
+        ge=0, description="Longest run of active local days, including the current run"
+    )
+    reviews_this_week: int = Field(
+        ge=0, description="Answers accepted since local Monday, inclusive"
+    )
+    reviews_this_month: int = Field(
+        ge=0, description="Answers accepted since the first day of the local month, inclusive"
+    )

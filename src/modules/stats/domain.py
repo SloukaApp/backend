@@ -1,6 +1,8 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
+
+from src.modules.stats.dto import StatsSummary
 
 _DAY = timedelta(days=1)
 
@@ -36,3 +38,32 @@ class Streak:
         # strictly less than a day, so even the largest one can no longer reach D
         # once we pass midnight UTC at the start of D - 1.
         return oldest.astimezone(UTC).date() < self._missing - _DAY
+
+
+def summarize(reviews: Mapping[date, int], today: date, timezone: str) -> StatsSummary:
+    yesterday = today - _DAY
+    monday = today - timedelta(days=today.weekday())
+    next_monday = monday + timedelta(days=7)
+    weekly = monthly = best = current = run = 0
+    previous: date | None = None
+    # A midnight rollback can put an already accepted review on tomorrow's local date.
+    for day in sorted(reviews):
+        run = run + 1 if previous is not None and day - previous == _DAY else 1
+        previous = day
+        best = max(best, run)
+        if day in (yesterday, today):
+            current = run
+        if monday <= day < next_monday:
+            weekly += reviews[day]
+        if day.year == today.year and day.month == today.month:
+            monthly += reviews[day]
+
+    return StatsSummary(
+        current_streak=current,
+        best_streak=best,
+        active_today=today in reviews,
+        today=today,
+        timezone=timezone,
+        reviews_this_week=weekly,
+        reviews_this_month=monthly,
+    )

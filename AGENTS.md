@@ -36,7 +36,7 @@ migrations/
 | `decks` | Decks/cards, stored learning state, link sharing and cloning | [decks/AGENTS.md](src/modules/decks/AGENTS.md) |
 | `mail` | Email formatting, SMTP delivery and retries | [mail/AGENTS.md](src/modules/mail/AGENTS.md) |
 | `practice` | Sessions, accepted answers and scheduling calculations | [practice/AGENTS.md](src/modules/practice/AGENTS.md) |
-| `stats` | Streaks and monthly activity from accepted practice reviews | [stats/AGENTS.md](src/modules/stats/AGENTS.md) |
+| `stats` | Current and best streaks, weekly/monthly review counts and activity calendar | [stats/AGENTS.md](src/modules/stats/AGENTS.md) |
 | `search` | Verbum dictionary search, parsing and cache | [search/AGENTS.md](src/modules/search/AGENTS.md) |
 
 Read the local rules of each module affected by a change, including cross-module workflows. The worker coordinates auth email delivery. It obtains a reservation through `AuthService` and passes the prepared message to `MailService` after the database scope closes.

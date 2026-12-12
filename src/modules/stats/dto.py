@@ -16,3 +16,9 @@ class ActivityCalendar(BaseModel):
     today: date
     timezone: str
     active_dates: list[date]
+
+
+class StatsSummary(CurrentStreak):
+    best_streak: int
+    reviews_this_week: int
+    reviews_this_month: int

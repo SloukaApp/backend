@@ -8,6 +8,7 @@ from src.modules.practice import service as practice
 from src.modules.stats import service as stats
 from tests.decks_support import DecksAPI
 
+SUMMARY = "stats/summary"
 STREAK = "stats/streak"
 CALENDAR = "stats/calendar"
 
@@ -49,8 +50,7 @@ async def test_stats_contract(decks_api: DecksAPI) -> None:
     api = decks_api
     client = api.client
     paths = (await client.get("openapi.json")).json()["paths"]
-    assert "/api/v1/stats/summary" not in paths
-    for route in (STREAK, CALENDAR):
+    for route in (STREAK, CALENDAR, SUMMARY):
         params = {"year": 2026, "month": 1} if route == CALENDAR else {}
         assert (await client.get(route, params=params)).status_code == 401
         assert (await client.get(route, headers=api.unconfirmed, params=params)).status_code == 403
@@ -104,6 +104,9 @@ async def test_activity_visible_from_exact_acceptance_time(
         assert streak.json()["current_streak"] == length
         assert streak.json()["active_today"] is active
         assert calendar.json()["active_dates"] == dates
+        summary = await api.client.get(SUMMARY, headers=api.owner)
+        assert summary.json()["reviews_this_month"] == length
+        assert summary.json()["active_today"] is active
 
 
 async def test_streak_across_midnight_and_replay(
@@ -324,3 +327,148 @@ async def test_streak_spans_query_windows(
         "active_today": True,
         "timezone": "UTC",
     }
+
+
+async def test_summary_record_and_calendar_periods(
+    decks_api: DecksAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = decks_api
+    set_time(monkeypatch, "2026-12-30T12:00")
+    empty = {
+        "today": "2026-12-30",
+        "timezone": "UTC",
+        "current_streak": 0,
+        "best_streak": 0,
+        "active_today": False,
+        "reviews_this_week": 0,
+        "reviews_this_month": 0,
+    }
+    assert (await api.client.get(SUMMARY, headers=api.owner)).json() == empty
+    _, session, cards = await start(api, "forward", 7)
+    # Jan 1 is Friday. Sunday is missed, then a longer run starts on Monday.
+    for day, card in zip(
+        [
+            "2026-12-30",
+            "2026-12-31",
+            "2027-01-01",
+            "2027-01-04",
+            "2027-01-05",
+            "2027-01-06",
+            "2027-01-07",
+        ],
+        cards,
+        strict=True,
+    ):
+        set_time(monkeypatch, day + "T00:00")
+        answer = {"event_id": str(uuid7()), "session_card_id": card["id"], "grade": 2}
+        result = await api.client.post(session + "/answers/", headers=api.owner, json=answer)
+        assert result.status_code == 200
+
+    for clock, current, best, active, week, month in [
+        ("2027-01-01T00:00", 3, 3, True, 3, 1),
+        ("2027-01-02T12:00", 3, 3, False, 3, 1),
+        ("2027-01-03T23:59", 0, 3, False, 3, 1),
+        ("2027-01-04T00:00", 1, 3, True, 1, 2),
+        ("2027-01-07T00:00", 4, 4, True, 4, 5),
+        ("2027-02-01T12:00", 0, 4, False, 0, 0),
+        ("2028-02-01T12:00", 0, 4, False, 0, 0),
+    ]:
+        set_time(monkeypatch, clock)
+        response = await api.client.get(SUMMARY, headers=api.owner)
+        assert response.status_code == 200
+        assert response.json() == {
+            "today": clock[:10],
+            "timezone": "UTC",
+            "current_streak": current,
+            "best_streak": best,
+            "active_today": active,
+            "reviews_this_week": week,
+            "reviews_this_month": month,
+        }
+    assert (await api.client.get(SUMMARY, headers=api.other)).json() == empty | {
+        "today": "2028-02-01"
+    }
+
+
+async def test_summary_recounts_original_answers_in_profile_zone(
+    decks_api: DecksAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = decks_api
+    client, headers = api.client, api.owner
+    # Sunday Jan 31 in UTC, already Monday Feb 1 in Minsk.
+    set_time(monkeypatch, "2027-01-31T21:00")
+    deck, session, cards = await start(api, "reverse", 1)
+    answer = {"event_id": str(uuid7()), "session_card_id": cards[0]["id"], "grade": 1}
+    endpoint = session + "/answers/"
+    assert (await client.post(endpoint, headers=headers, json=answer)).status_code == 200
+    assert (await client.delete(deck, headers=headers)).is_success
+    await set_zone(api, "Europe/Minsk")
+    assert (await client.get(SUMMARY, headers=headers)).json() == {
+        "today": "2027-02-01",
+        "timezone": "Europe/Minsk",
+        "current_streak": 1,
+        "best_streak": 1,
+        "active_today": True,
+        "reviews_this_week": 1,
+        "reviews_this_month": 1,
+    }
+    await set_zone(api, None)
+    set_time(monkeypatch, "2027-02-01T00:01")
+    assert (await client.post(endpoint, headers=headers, json=answer)).status_code == 200
+    _, session, cards = await start(api, "forward", 2)
+    for card in cards:
+        payload = {"event_id": str(uuid7()), "session_card_id": card["id"], "grade": 5}
+        result = await client.post(session + "/answers/", headers=headers, json=payload)
+        assert result.status_code == 200
+
+    utc = {
+        "today": "2027-02-01",
+        "timezone": "UTC",
+        "current_streak": 2,
+        "best_streak": 2,
+        "active_today": True,
+        "reviews_this_week": 2,
+        "reviews_this_month": 2,
+    }
+    assert (await client.get(SUMMARY, headers=headers)).json() == utc
+    await set_zone(api, "Europe/Minsk")
+    assert (await client.get(SUMMARY, headers=headers)).json() == utc | {
+        "timezone": "Europe/Minsk",
+        "current_streak": 1,
+        "best_streak": 1,
+        "reviews_this_week": 3,
+        "reviews_this_month": 3,
+    }
+    await set_zone(api, None)
+    assert (await client.get(SUMMARY, headers=headers)).json() == utc
+
+
+async def test_summary_during_local_midnight_rollback(
+    decks_api: DecksAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = decks_api
+    await set_zone(api, "America/St_Johns")
+    set_time(monkeypatch, "2009-11-01T02:30")
+    _, session, cards = await start(api, "forward", 1)
+    answer = {"event_id": str(uuid7()), "session_card_id": cards[0]["id"], "grade": 4}
+    result = await api.client.post(session + "/answers/", headers=api.owner, json=answer)
+    assert result.status_code == 200
+
+    # The clock rolls back from Nov 1 to Oct 31, then reaches Nov 1 again.
+    for clock, today, current, active, month in [
+        ("02:30", "2009-11-01", 1, True, 1),
+        ("02:31", "2009-10-31", 0, False, 0),
+        ("03:30", "2009-11-01", 1, True, 1),
+    ]:
+        set_time(monkeypatch, f"2009-11-01T{clock}")
+        response = await api.client.get(SUMMARY, headers=api.owner)
+        assert response.status_code == 200
+        assert response.json() == {
+            "today": today,
+            "timezone": "America/St_Johns",
+            "current_streak": current,
+            "best_streak": 1,
+            "active_today": active,
+            "reviews_this_week": 1,
+            "reviews_this_month": month,
+        }
