@@ -19,6 +19,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.53",
     "taskiq>=0.11.9",
     "taskiq-redis>=0.5.12",
+    "tzdata>=2026.6",
     "uvicorn>=0.38.0",
 ]
 
