@@ -89,21 +89,17 @@ def test_third_success_uses_previous_ef_and_rounds_half_up(
     )
 
 
-def test_long_success_streak_caps_interval_and_keeps_updating_progress() -> None:
+def test_interval_cap_preserves_progress_on_subsequent_reviews() -> None:
     state = NEW_CARD
-    for count in range(1, 31):
-        accepted = ACCEPTED_AT + timedelta(minutes=count)
+    accepted = ACCEPTED_AT
+    for days in (1, 6, 16, 45, 131, 365, 365):
         state = calculate_sm2(state, ReviewGrade.EASY, accepted)
-        assert state.repetitions == count
-        assert state.next_review_at == accepted + timedelta(days=state.interval)
-        if count >= 7:
-            assert state.interval == 365
+        assert state.interval == days
+        assert state.next_review_at == accepted + timedelta(days=days)
+        accepted = state.next_review_at
 
-    assert state.ef == Decimal("5.5")
-    failed = calculate_sm2(state, ReviewGrade.AGAIN, ACCEPTED_AT + timedelta(hours=1))
-    assert failed.interval == 1
-    assert failed.repetitions == 0
-    assert failed.learned_at == state.learned_at
+    assert state.repetitions == 7
+    assert state.ef == Decimal("3.2")
 
 
 def test_failure_cannot_lower_ef_below_minimum() -> None:

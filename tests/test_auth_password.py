@@ -1,4 +1,4 @@
-from asyncio import gather
+from asyncio import Event, TaskGroup, sleep, timeout
 from collections.abc import AsyncIterator
 from datetime import datetime
 from os import getenv
@@ -9,7 +9,7 @@ from uuid import UUID, uuid7
 import httpx
 import pytest
 from pwdlib import PasswordHash
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src import main
@@ -114,23 +114,35 @@ async def test_login_verifies_password_once(
         assert verify.call_count == 1
 
 
-async def test_password_change_and_login_serialize_on_the_account(
-    password_api: tuple[httpx.AsyncClient, str],
+async def test_login_waits_for_password_change_and_rejects_old_password(
+    password_api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, email = password_api
     tokens = await authorize(client, email)
-    old_login, changed = await gather(
-        login(client, email, OLD_PASSWORD),
-        change_password(client, tokens, OLD_PASSWORD, NEW_PASSWORD),
-    )
-    assert changed.status_code == 204
-    # Login either saw the new password or its refresh token was revoked by the change.
-    if old_login.status_code == 200:
-        issued = TokenResponse.model_validate_json(old_login.content)
-        assert (await refresh(client, issued)).status_code == 401
-    else:
-        assert old_login.status_code == 401
-    assert (await login(client, email, OLD_PASSWORD)).status_code == 401
+    changed = Event()
+    revoke_all = repository.revoke_all
+
+    async def hold_change_until_login_waits(
+        session: AsyncSession, user_id: UUID, now: datetime
+    ) -> None:
+        await revoke_all(session, user_id, now)
+        changed.set()
+        # Only the concurrent login can be waiting on this account's transaction.
+        blocked = text(
+            "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted "
+            "AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+        )
+        while not await session.scalar(blocked):  # noqa: ASYNC110
+            await sleep(0.01)
+
+    monkeypatch.setattr(repository, "revoke_all", hold_change_until_login_waits)
+    async with timeout(10), TaskGroup() as group:
+        change = group.create_task(change_password(client, tokens, OLD_PASSWORD, NEW_PASSWORD))
+        await changed.wait()
+        old_login = group.create_task(login(client, email, OLD_PASSWORD))
+
+    assert change.result().status_code == 204
+    assert old_login.result().status_code == 401
 
 
 async def test_password_change_updates_login_and_revokes_all_refresh_tokens(
