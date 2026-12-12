@@ -24,7 +24,8 @@ cp -n .env.template .env
 `DB__CONTAINER_DSN` с узлом `database:5432`. В `DB__PASSWORD` оставьте исходный пароль.
 
 Укажите `PGADMIN_DEFAULT_EMAIL` и `PGADMIN_DEFAULT_PASSWORD`. Для `AUTH__JWT_SECRET`
-и `AUTH__CONFIRMATION_SECRET` сгенерируйте два разных значения, выполнив команду дважды.
+и `AUTH__CONFIRMATION_SECRET` нужны два разных значения длиной от 32 символов каждое.
+Для генерации выполните команду дважды.
 
 ```bash
 uv run python -c 'import secrets; print(secrets.token_urlsafe(32))'

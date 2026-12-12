@@ -142,6 +142,7 @@ async with uow:
 **Always**
 
 - Secrets from environment only; read them via `src/core/config.py`.
+- API and worker require distinct random `AUTH__JWT_SECRET` and `AUTH__CONFIRMATION_SECRET` values, each at least 32 characters. Keep validation errors free of secret values.
 - Store personal data required by a feature in its intended tables, including account email and necessary profile data.
 
 **Ask first**

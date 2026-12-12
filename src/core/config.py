@@ -1,8 +1,19 @@
 import logging
 from functools import lru_cache
 from pathlib import Path
+from typing import Self
 
-from pydantic import BaseModel, Field, HttpUrl, PostgresDsn, RedisDsn, SecretStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    PostgresDsn,
+    RedisDsn,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -50,7 +61,9 @@ class RedisConfig(BaseModel):
 
 
 class AuthConfig(BaseModel):
-    jwt_secret: SecretStr
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    jwt_secret: SecretStr = Field(min_length=32)
     confirmation_secret: SecretStr = Field(min_length=32)
     confirmation_ttl_seconds: int = Field(default=900, gt=0)
     confirmation_resend_cooldown_seconds: int = Field(default=60, ge=0)
@@ -60,6 +73,12 @@ class AuthConfig(BaseModel):
     access_token_ttl_minutes: int = ACCESS_TOKEN_TTL_MINUTES
     refresh_token_ttl_days: int = REFRESH_TOKEN_TTL_DAYS
     max_active_devices: int = Field(default=MIN_ACTIVE_DEVICES, ge=MIN_ACTIVE_DEVICES)
+
+    @model_validator(mode="after")
+    def distinct_secrets(self) -> Self:
+        if self.jwt_secret == self.confirmation_secret:
+            raise ValueError("JWT and confirmation secrets must be different")
+        return self
 
     @field_validator("jwt_algorithm")
     @classmethod
@@ -170,6 +189,8 @@ class DatabaseSettings(BaseSettings):
 
 
 class ProcessSettings(DatabaseSettings):
+    model_config = SettingsConfigDict(hide_input_in_errors=True)
+
     redis: RedisConfig
     auth: AuthConfig
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
