@@ -1,8 +1,10 @@
 from os import getenv
 from secrets import token_urlsafe
+from unittest.mock import patch
 from uuid import uuid7
 
 import pytest
+from pwdlib import PasswordHash
 from sqlalchemy import delete, select
 
 from src.core.config import AuthConfig, PostgresConfig
@@ -55,8 +57,12 @@ async def test_confirmation_can_be_redelivered_and_consumed_once() -> None:
         async with restarted_uow:
             assert await restarted_worker.prepare_confirmation_delivery(original_id) == original
 
-        async with api_uow:
-            replacement_id = await api.resend_confirmation(email, password)
+        with patch.object(
+            PasswordHash, "verify", autospec=True, side_effect=PasswordHash.verify
+        ) as verify:
+            async with api_uow:
+                replacement_id = await api.resend_confirmation(email, password)
+            assert verify.call_count == 1
         async with restarted_uow:
             assert await restarted_worker.prepare_confirmation_delivery(original_id) is None
             replacement = await restarted_worker.prepare_confirmation_delivery(replacement_id)

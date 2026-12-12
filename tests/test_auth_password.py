@@ -1,12 +1,14 @@
+from asyncio import gather
 from collections.abc import AsyncIterator
 from datetime import datetime
 from os import getenv
 from secrets import token_urlsafe
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid7
 
 import httpx
 import pytest
+from pwdlib import PasswordHash
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -99,6 +101,36 @@ async def change_password(
         headers={"Authorization": f"Bearer {tokens.access_token}"},
         json={"current_password": current_password, "new_password": new_password},
     )
+
+
+async def test_login_verifies_password_once(
+    password_api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, email = password_api
+    with patch.object(
+        PasswordHash, "verify", autospec=True, side_effect=PasswordHash.verify
+    ) as verify:
+        await authorize(client, email)
+        assert verify.call_count == 1
+
+
+async def test_password_change_and_login_serialize_on_the_account(
+    password_api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, email = password_api
+    tokens = await authorize(client, email)
+    old_login, changed = await gather(
+        login(client, email, OLD_PASSWORD),
+        change_password(client, tokens, OLD_PASSWORD, NEW_PASSWORD),
+    )
+    assert changed.status_code == 204
+    # Login either saw the new password or its refresh token was revoked by the change.
+    if old_login.status_code == 200:
+        issued = TokenResponse.model_validate_json(old_login.content)
+        assert (await refresh(client, issued)).status_code == 401
+    else:
+        assert old_login.status_code == 401
+    assert (await login(client, email, OLD_PASSWORD)).status_code == 401
 
 
 async def test_password_change_updates_login_and_revokes_all_refresh_tokens(

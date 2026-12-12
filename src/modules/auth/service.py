@@ -70,8 +70,6 @@ class AuthService:
         """Raise InvalidCredentialsError, EmailUnconfirmedError, or DeviceLimitError."""
         try:
             account = await self.users.verify_credentials(email, password)
-            account = await self.users.get_account(account.id, for_update=True)
-            account = await self.users.verify_credentials(email, password)
         except InvalidCredentialsError:
             logger.warning("Login credentials rejected")
             raise
@@ -264,8 +262,6 @@ class AuthService:
 
     async def resend_confirmation(self, email: str, password: str) -> UUID:
         """Raise InvalidCredentialsError or a confirmation or authorization conflict."""
-        account = await self.users.verify_credentials(email, password)
-        account = await self.users.get_account(account.id, for_update=True)
         account = await self.users.verify_credentials(email, password)
         now = datetime.now(UTC)
         latest = await repository.latest_confirmation(self.uow.session, account.id)

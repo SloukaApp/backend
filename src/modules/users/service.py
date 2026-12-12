@@ -38,12 +38,12 @@ class UsersService:
         return self._state(user)
 
     async def verify_credentials(self, email: str, password: str) -> UserState:
-        """Raise InvalidCredentialsError for invalid credentials."""
+        """Lock the account before verification. Raise InvalidCredentialsError on failure."""
         try:
             email = normalize_email(email)
         except ValueError as exc:
             raise InvalidCredentialsError from exc
-        user = await repository.find_by_email(self.uow.session, email)
+        user = await repository.find_by_email(self.uow.session, email, for_update=True)
         if user is None or not self._passwords.verify(password, user.password_hash):
             raise InvalidCredentialsError
         return self._state(user)
