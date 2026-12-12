@@ -4,13 +4,12 @@ Inherits the root AGENTS.md. Public interface: `DecksService`; DTOs: `dto.py`;
 documented public exceptions: `errors.py`. HTTP handlers belong in `http_errors.py`
 and are registered in `main.py`, never imported by services or workers.
 
-## Ownership
+## Ownership & Dependencies
 
-- Own both decks and cards, including their content, visibility, access rules, public reads, and copying. Use one public DecksService; mount the card router under `/decks/{deck_id}/cards` and check each parent ID in the requested path.
+- Own both decks and cards, including their content, visibility, access rules, shared reads, and copying. Use one public DecksService; mount the card router under `/decks/{deck_id}/cards` and check each parent ID in the requested path.
 - ORM relationships between decks and cards are internal to this module and allowed. Own the stored learning state in `cards`: EF, interval, repetitions, next review, new flag, and learned_at. Practice owns the scheduling calculation and answer workflow, not writes to cards.
 - Sharing a deck is a decks use case; do not introduce a separate sharing module for visibility or copying.
 - Verify access and persist the copy in one transaction. Save a new card, its meanings and their examples atomically. Re-check access after external calls before writing.
-
 - Review history outlives deleted cards and decks: use nullable foreign keys with `SET NULL` and a stored historical ID rather than cascading their deletion.
 
 ## Foreign Content
@@ -21,21 +20,26 @@ and are registered in `main.py`, never imported by services or workers.
 
 - Expose public operations to read an owned card under `SELECT ... FOR UPDATE` and apply a calculated learning-state DTO. Only the decks repository writes `cards`; keep the lock until the caller's UoW exits. Decks never calls PracticeService.
 - Practice locks the card through DecksService, computes SM2, then applies the result through DecksService in the same transaction as the accepted answer. Do not read state unlocked and later overwrite a concurrent update.
-- New/reset state: EF=2.5, interval=0, repetitions=0, is_new=true, next_review_at/learned_at=NULL. Reset preserves history. First success sets learned_at; later failures do not clear it. Auxiliary exercises do not change learning state.
+- New cards start with `EF=2.5`, `interval=0`, `repetitions=0`, `is_new=true` and both timestamps (`next_review_at`, `learned_at`) NULL. First success sets `learned_at`. Later failures preserve it.
 
-## Content & Tags
+## Content
 
-- Card creation requires a word and at least one meaning with a nonblank definition. Each meaning accepts an omitted or empty examples list.
+- Card creation requires a word and at least one meaning with a nonblank definition. Each meaning accepts an omitted or empty examples list. Reads must also handle legacy cards with no meanings.
 - Edit a definition in place via PATCH. Individual meanings cannot be deleted, even when a card has several. Deleting the whole card cascades to its meanings and examples.
-- Individual examples may be deleted down to zero. Deleting the last example preserves the meaning and returns an empty examples list on subsequent reads.
-- Enforce `(deck_id, lower(word))` uniqueness with word.lower(), without stripping diacritics/labels or lemmatizing; duplicates return 409. Homonyms and meanings of one spelling share one card.
+- Edit examples in place via PATCH. Individual examples may be deleted down to zero. Deleting the last example preserves the meaning and returns an empty examples list on subsequent reads.
+- Trim surrounding whitespace and preserve original case, diacritics and labels. Do not lemmatize. The PostgreSQL unique index on `(deck_id, lower(word))` enforces case-insensitive uniqueness. Return 409 on duplicates. Homonyms and meanings of one spelling share one card.
 - Store meanings, their examples and provided dictionary sources in related tables, preserving ordering and meaning–example relationships. Never invent absent content. Preserve Markdown notes without rewriting.
-- Tags belong to a deck; names are unique within that deck ignoring case. A card and its assigned tag must belong to the same deck, enforced by DB constraints.
 
 ## Visibility & Copying
 
-- Visibility is private/by_link/public; new decks are private. In BE-29, foreign reads require a confirmed account and current by_link visibility. Reading public decks is deferred until public sharing is implemented. Links use stable deck_id, no share_token; making private closes subsequent reads, reopening restores the same link.
-- Public catalog: public decks only, limit/offset pagination, case-insensitive name substring; empty query lists all, no matches returns an empty list.
+- New decks are `private`. PATCH accepts `private` or `by_link`. Shared reads and cloning require a confirmed account and current `by_link` visibility. Links use the stable `deck_id` without a separate token. Switching to private closes access. Reopening restores the same link.
 - Copy only words, meanings, examples and sources, never notes/tags/progress. Copied cards start new and unlearned. Copies are independent of later changes/deletion of the source or its owner.
-- A copied deck is private. Require a name from the caller and return 409 on a duplicate name. The client can prefill the source name. Copying into an owned target deck leaves its visibility unchanged; duplicate words return 409.
-- Serialize the source visibility check with visibility changes and read a consistent content snapshot during copying. Deleting a deck closes its active practice sessions with a partial summary; coordinate through the owning workflow without introducing a decks → practice dependency cycle.
+- A copied deck is private. Require a name from the caller and return 409 on a duplicate name. The client can prefill the source name.
+- Serialize the source visibility check with visibility changes and read a consistent content snapshot during copying. The database trigger closes active practice sessions with partial summaries when a deck is deleted. Keep the service dependency `practice → decks`.
+
+## Planned Capabilities
+
+- Tags belong to a deck. Enforce case-insensitive name uniqueness per deck and constrain assigned tags to the card’s deck in PostgreSQL.
+- Progress reset restores the new-card state and preserves review history. Auxiliary exercises must leave progress unchanged.
+- The visibility enum reserves `public` for future sharing. The catalog will list public decks only, with limit/offset pagination and case-insensitive name substring matching. Empty queries list all public decks. No matches return an empty list.
+- Copying cards into an existing owned deck must preserve its visibility and reject duplicate words with 409.

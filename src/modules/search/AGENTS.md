@@ -19,7 +19,7 @@ and are registered in `main.py`, never imported by services or workers.
 | `GET /api/v1/synonyms` | `klyshka` | `synonyms` (text) |
 
 - All operations require a Bearer token and confirmed account. Require `query`, reject ASCII controls, normalize with strip/lower and require 1–200 normalized characters. Accept `page` ≥ 1, default 1, and forward it unchanged.
-- The API middleware checks an additional IP budget for `GET /api/v1/search` alongside the shared API IP budget. The route defaults to 10 requests per minute per IP and counts cache hits.
+- The API middleware checks an additional IP budget for `GET /api/v1/search` alongside the shared API IP budget. The route defaults to 10 requests per minute per IP and counts cache hits. `/translate` and `/synonyms` use only the shared IP budget.
 - Intersect the operation's dictionary IDs with `VERBUM__DICTIONARY_IDS` in configured order. An empty intersection returns 503 after authorization, without an upstream request.
 - Return `query`, `items`, `suggestions` and `pagination`. Keep suggestions on empty or out-of-range pages, which return 200. Preserve `requested_page`, `upstream_current`, `upstream_total` and `upstream_relation`. Pass Verbum's Total through without treating it as an article count.
 - Stable-sort by configured priority and preserve upstream order within a dictionary. Matches can occur anywhere in article content. Keep separate entries for each headword or homonym and allow the same `source` to recur. Source holds opaque `dictionary_id`, `article_id` and the explicit dictionary name. Do not merge articles or filter by exact headword.
@@ -45,7 +45,7 @@ and are registered in `main.py`, never imported by services or workers.
 
 ## Cache & Failures
 
-- Cache only complete successful service results, including empty results. Cache hits return the validated operation DTO directly. Include the operation, normalized query, effective ordered dictionaries, page and PARSER_VERSION in cache identity under the configured key prefix. Do not extend TTL on a hit. Invalid cached DTO data is a miss. Cache I/O failure is 503.
+- Cache only complete successful service results, including empty results. Cache hits return the validated operation DTO directly. Include the operation, normalized query, effective ordered dictionaries, page and PARSER_VERSION in cache identity under the configured key prefix. A hit bypasses Verbum even during an upstream outage. Do not extend TTL on a hit. Invalid cached DTO data is a miss. Cache I/O failure is 503.
 - Increment PARSER_VERSION whenever the cached format or parsing semantics change so previously cached interpretations are not reused. Keep cache TTL at least 30 days; TTL is not a durability or capacity guarantee.
 - Use configured HTTPS endpoint, timeouts and bounded retries. Retry only network/timeouts and upstream 429/502/503/504. Exhaustion maps to SearchUnavailableError (503); other HTTP errors, redirects, invalid JSON, dictionary mismatch or unsupported HTML map to SearchInvalidResponseError (502). Cache errors map to SearchCacheUnavailableError (503).
 - Support only the configured nonempty unique subset of tsblm2022, tsbm, klyshka and rbs10. Adding a dictionary requires an explicit parser, name mapping, validation updates and regression coverage; do not accept arbitrary upstream dictionaries.

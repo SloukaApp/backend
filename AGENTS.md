@@ -15,13 +15,15 @@ Run these commands for application code changes; report failures or commands tha
 
 For local PostgreSQL tests, reuse the `slouka-test-postgres` container (`127.0.0.1:54032`, database `slouka_test`). Start that container if stopped. Apply migrations to the test database using `DB__DSN` only for the Alembic command. Set `TEST_DATABASE_DSN` for `make test` in the shell or in the local `.env`. The shell value takes precedence. Keep the container between runs.
 
-Stack is fixed: Python 3.14, FastAPI, SQLAlchemy 2 async + asyncpg, Alembic, PostgreSQL 17, Redis, Taskiq + taskiq-redis, httpx, Pydantic v2, pydantic-settings, PyJWT, pwdlib[argon2].
+For a full local `make test` run, also set `TEST_REDIS_DSN` to a dedicated test Redis instance (e.g. `redis://127.0.0.1:56379/0`). Use the Redis image from `.github/workflows/ci.yaml` and wait for `PONG`. Check pytest's skip summary. Missing test DSNs skip the corresponding integration tests locally.
+
+Stack is fixed: Python 3.14, FastAPI, SQLAlchemy 2 async + asyncpg, Alembic, PostgreSQL 17, Redis, Taskiq + taskiq-redis, aiosmtplib, httpx, Pydantic v2, pydantic-settings, PyJWT, pwdlib[argon2].
 
 ```text
 src/main.py            # lifespan; explicit router + handler registration
 src/core/              # config, db, redis, uow, errors, http_errors, schemas, logging, middleware/, dependencies.py
 src/modules/<name>/{router,service,dto,domain,errors,http_errors,repository,models,schemas,adapters,dependencies}.py
-src/worker/            # bootstrap.py, broker.py, tasks/
+src/worker/            # bootstrap.py, broker.py, queue.py, tasks/
 migrations/
 ```
 
@@ -29,22 +31,27 @@ migrations/
 
 | Module | Owns | Local rules |
 | --- | --- | --- |
-| `users` | User accounts, email, password hashing and verification | [users/AGENTS.md](src/modules/users/AGENTS.md) |
-| `auth` | Authentication workflows, access tokens, refresh tokens and devices | [auth/AGENTS.md](src/modules/auth/AGENTS.md) |
-| `decks` | Decks/cards, stored learning state, tags, visibility and copying | [decks/AGENTS.md](src/modules/decks/AGENTS.md) |
+| `users` | Accounts, credentials, onboarding and reminder settings | [users/AGENTS.md](src/modules/users/AGENTS.md) |
+| `auth` | Authentication, devices, tokens, email confirmation and password reset | [auth/AGENTS.md](src/modules/auth/AGENTS.md) |
+| `decks` | Decks/cards, stored learning state, link sharing and cloning | [decks/AGENTS.md](src/modules/decks/AGENTS.md) |
+| `mail` | Email formatting, SMTP delivery and retries | [mail/AGENTS.md](src/modules/mail/AGENTS.md) |
 | `practice` | Sessions, accepted answers and scheduling calculations | [practice/AGENTS.md](src/modules/practice/AGENTS.md) |
 | `search` | Verbum dictionary search, parsing and cache | [search/AGENTS.md](src/modules/search/AGENTS.md) |
 
-Read the local rules of each module affected by a change, including cross-module workflows. Other capabilities (`stats`, `settings`, `notifications`, `exercises`) remain planned; do not create them until needed.
+Read the local rules of each module affected by a change, including cross-module workflows. The worker coordinates auth email delivery. It obtains a reservation through `AuthService` and passes the prepared message to `MailService` after the database scope closes.
 
-Planned ownership: `auth` owns `devices` (authorization sessions); `notifications` owns `push_subscriptions` linked by `device_id`, plus delivery records. Push tokens, permission and push-disable state belong to the subscription, not the device. Notifications uses public auth operations to verify devices; auth does not call notifications. Disabling push never revokes authorization. Before sending, verify the account/device is still authorized.
+### Planned Capabilities
+
+Keep `stats`, `settings`, `notifications` and `exercises` as future modules until needed. Profile settings currently live in `users`. Deck tags and progress reset are planned within `decks`.
+
+`auth` already owns `devices` (authorization sessions). Future `notifications` owns `push_subscriptions` linked by `device_id`, plus delivery records. Keep push tokens, permission and push-disable state on the subscription. Notifications must verify account and device authorization through public auth operations before sending. Auth must never call notifications. Disabling push never revokes authorization.
 
 Only review sessions count toward learning activity. Derive active days and streaks from accepted reviews and their session mode, using the acceptance time in the user’s timezone. Read learned status and difficulty from `cards`. Compute statistics on demand without an activity log, stored calendars or `user_stats`.
 
 ## Module Boundaries & Public Contracts
 
 - Modules own business capabilities and invariants. Do not split by entity name or create unused modules. Discuss boundary changes before implementing them.
-- `service.py` exposes the public service class with typed instance methods; helpers are private. Other modules may import only this public interface, its DTOs, and documented public exceptions from `errors.py`, except for projection queries below. Public exceptions are part of the service contract; callers may catch them to translate their meaning for the owning workflow. Routers and workers call the service owning the use case.
+- `service.py` exposes the public service class with typed instance methods; helpers are private. Cross-module imports are limited to this interface, its DTOs and documented public exceptions from `errors.py`, with the projection exception below. HTTP routers and dependency providers may also import public FastAPI dependencies from another module’s `dependencies.py` for authentication and service assembly. Keep service dependencies acyclic even when HTTP wiring runs in the opposite direction. Public exceptions are part of the service contract; callers may catch them to translate their meaning for the owning workflow. Routers and workers call the service owning the use case.
 - Assemble service instances explicitly in module `dependencies.py` using FastAPI `Depends`, and in `worker/bootstrap.py` for workers. Inject collaborating service instances through constructors; services never import or invoke FastAPI dependency providers or construct collaborators inside business methods.
 - Put service input/result DTOs in `dto.py` as Pydantic v2 models. Keep HTTP request/response schemas in `schemas.py`; routers translate them to/from service DTOs. Keep inbound and outbound types separate and create only types needed by existing operations. ORM instances may pass from the owning repository to its service internally; public service inputs/results never contain ORM instances or lazy collections. When converting ORM instances with `model_validate`, use `from_attributes=True` and explicitly load all required attributes first.
 - Each cross-module use case has one explicit owner: the module responsible for the business outcome. Record the owner and dependency direction alongside the first implementation. The owner coordinates public operations; participants never call back into the owner. Keep inter-module application dependencies acyclic. If no existing module is a natural owner, discuss a dedicated workflow module or revised boundaries before introducing one; do not put orchestration in `core` or routers.
@@ -54,21 +61,30 @@ Only review sessions count toward learning activity. Derive active days and stre
 
 ## UoW & Transactions
 
-- Inject one `UnitOfWork` into the request/worker operation's service constructors. All participants share it: FastAPI uses the same cached `get_uow` dependency (no `use_cache=False`); workers wire it explicitly. Services are operation-scoped, never global singletons. Store `self.uow`; obtain `self.uow.session` during method execution and pass it only to repositories.
-- The router/worker must enter `async with uow` before any database-backed service call, including reads. Construction before entry is allowed; session access outside a context must fail. Only the boundary manages the context; services/repositories never open, commit, roll back, or close it. No manual commits, nested contexts/transactions, or concurrent use.
+- Inject one shared `UnitOfWork` into the operation’s database-backed services. `SearchService` and `MailService` run without a UoW. FastAPI uses the same cached `get_uow` dependency (no `use_cache=False`). Workers wire it explicitly. Services are operation-scoped, never global singletons. Store `self.uow`; obtain `self.uow.session` during method execution and pass it only to repositories.
+- The router, authentication dependency or worker must enter `async with uow` before any database-backed service call, including reads. Authentication dependencies close their read scope before returning the principal or account DTO. A router can then open a fresh scope on the same UoW. Construction before entry is allowed, but session access outside a context must fail. Only the boundary manages the context; services/repositories never open, commit, roll back, or close it. No manual commits, nested contexts/transactions, or concurrent use.
 - Sequential contexts of the same UoW are allowed. Each creates a fresh session, commits on success, rolls back on body/commit failure, and always closes. Never reuse completed sessions/transactions. A failed stage stops the scenario; retries start a new operation/UoW. Earlier commits remain committed. Session factory: `expire_on_commit=False`, `autoflush=False`.
 - External HTTP/API, SMTP, push, and broker publication run outside DB transactions. A subsequent context re-checks access and relevant state before writing. Redis cache/rate-limit calls are allowed but are not atomic with PostgreSQL. External side effects cannot be undone by DB rollback.
 - Between stages pass only materialized DTOs/IDs. Build DB-backed service results and response DTOs before context exit; flush and explicitly load/refresh required generated values first, without lazy loading. `return` inside the context is allowed: commit must succeed before it returns.
 
-Single database stage:
+Login uses one database stage.
 
 ```python
 async with uow:
-    result = await auth_service.register_user(data.email, data.password)
-    return ReadUser(**result.model_dump())
+    result = await service.login(data.email, data.password)
+    return TokenResponse(**result.model_dump())
 ```
 
-External read/computation between database stages (`apply` re-checks access and state):
+Registration publishes the confirmation ID after commit. Publication failure leaves the reservation in the database.
+
+```python
+async with uow:
+    confirmation_id = await service.register(CreateUserInput(**data.model_dump()))
+await queue.enqueue(confirmation_id)
+return DeliveryResponse()
+```
+
+For an external read between database stages, follow this pattern. The final stage must re-check access and state.
 
 ```python
 async with uow:
@@ -107,9 +123,10 @@ async with uow:
 - REST/JSON under `/api/v1`, OpenAPI at `/api/v1/openapi.json` with declared response + error schemas. Use `"/"` for handlers at the root of a router prefix. Incompatible changes require a new API version.
 - Statuses: 401 authentication failure · 403 operation forbidden by account state · 404 object missing **or** no ownership right · 409 duplicate, event conflict, limit reached · 422 invalid input · 429 + `Retry-After` · 502/503 upstream. Never answer an existence question with 403.
 - Filter ownership by `user_id` in SQL; reach children through their parent. Trust forwarded IP only for configured trusted proxies. Own lists: `limit`/`offset` in, `{items, total, limit, offset}` out. Never silently ignore an accepted parameter — apply it or reject.
-- External clients are created and closed by the lifecycle of the process using them, with explicit timeouts and bounded retries. FastAPI manages API resources in lifespan; a separately launched worker manages its resources in its own startup/shutdown. If a queue consumer is embedded in the API process, lifespan manages its start/stop and resource cleanup. Upstream bodies pass a dedicated external Pydantic schema before parsing; failure or parse error is an error, never an empty result; missing data never invented. Per-account rate limits in Redis count cache hits. Upstream outage must not break unrelated modules.
+- External clients are created and closed by the lifecycle of the process using them, with explicit timeouts and bounded retries. FastAPI manages API resources in lifespan; a separately launched worker manages its resources in its own startup/shutdown. If a queue consumer is embedded in the API process, lifespan manages its start/stop and resource cleanup. Upstream bodies pass a dedicated external Pydantic schema before parsing; failure or parse error is an error, never an empty result; missing data never invented. Upstream outage must not break unrelated modules.
+- Redis middleware checks the shared IP budget and applicable route IP budget before validation and cache lookup. Cache hits count. GET and HEAD on `/api/v1/docs` and `/api/v1/openapi.json` are exempt. Only `GET /api/v1/search` has an additional dictionary IP budget. Auth dependencies check separate email or email–IP budgets after validation. Check `RateLimitConfig` in `src/core/config.py` for defaults, `src/core/middleware/rate_limit.py` for IP budgets and `src/modules/auth/rate_limit.py` for email budgets.
 - Worker deps assembled explicitly in `worker/bootstrap.py`. Delivery state keyed so a rerun creates no new logical unit; failure never marked sent; one unit's failure doesn't abort the batch; periodic cleanup respects retention and answer idempotency.
-- pydantic-settings with `env_nested_delimiter="__"`, cached `get_settings()`; the migrator reads DB settings only. Structured logging with propagated request id.
+- pydantic-settings with `env_nested_delimiter="__"`, cached `get_settings()` for the API and `get_worker_settings()` for the worker; the migrator reads DB settings only. Structured logging with propagated request id.
 
 ## Error Handling
 
@@ -153,6 +170,7 @@ uv run alembic check
 
 ## Workflow Rules
 
+- Before finishing any change, review the root and affected modules' `AGENTS.md` files for outdated or missing guidance. If updates are needed, tell the user which files should change and why, summarize the proposed edits, and ask for explicit approval. Only create or edit `AGENTS.md` files after the user approves those changes.
 - Follow Conventional Commits for every commit message. Always create commits with `git commit -s` to add the `Signed-off-by` trailer.
 - Do not report completion with lint/type failures outstanding.
 - Where these rules conflict with observed code, stop and ask — do not silently pick a side.
