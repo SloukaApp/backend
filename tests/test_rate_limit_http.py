@@ -1,8 +1,5 @@
 import asyncio
-import json
-import logging
-from collections.abc import AsyncIterator, Iterator
-from io import StringIO
+from collections.abc import AsyncIterator, Awaitable, Callable
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -12,9 +9,8 @@ from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from src import main
-from src.core.config import AppConfig, RedisConfig, Settings, get_settings
+from src.core.config import AppConfig, RateLimitConfig, RedisConfig, Settings, get_settings
 from src.core.dependencies import get_uow
-from src.core.logging import JsonFormatter
 from src.core.redis import build_redis
 from src.modules.auth.dependencies import get_auth_service
 from src.modules.auth.errors import (
@@ -30,30 +26,26 @@ RESET_CONFIRM = f"{API}/auth/password-reset/confirm"
 ORIGIN = "http://localhost:8000"
 IP = "192.0.2.10"
 OTHER_IP = "192.0.2.20"
-PREFIX = "slouka:rate_limit:{rate_limit}:"
-
-
-@pytest.fixture
-def redis_logs() -> Iterator[StringIO]:
-    stream = StringIO()
-    handler = logging.StreamHandler(stream)
-    handler.setFormatter(JsonFormatter())
-    logger = logging.getLogger("src.core.redis")
-    logger.addHandler(handler)
-    try:
-        yield stream
-    finally:
-        logger.removeHandler(handler)
-        handler.close()
 
 
 @pytest.fixture
 async def api(
     monkeypatch: pytest.MonkeyPatch,
-) -> AsyncIterator[tuple[httpx.AsyncClient, AsyncMock]]:
+    redis_test_server: tuple[Redis, RedisConfig],
+) -> AsyncIterator[httpx.AsyncClient]:
+    redis, config = redis_test_server
     settings = Settings.model_construct(
         app=AppConfig(trusted_proxies=["127.0.0.1"]),
-        redis=RedisConfig.model_validate({"dsn": "redis://localhost:6379"}),
+        redis=config,
+        rate_limit=RateLimitConfig(
+            api_ip_max_requests=6,
+            login_ip_max_attempts=2,
+            login_max_attempts=1,
+            confirmation_email_max_attempts=1,
+            confirmation_ip_max_attempts=1,
+            password_reset_email_max_attempts=1,
+            password_reset_ip_max_attempts=1,
+        ),
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     app = main.create_app()
@@ -65,8 +57,7 @@ async def api(
         confirm_password_reset=AsyncMock(side_effect=InvalidPasswordResetError),
     )
     app.dependency_overrides[get_auth_service] = lambda: auth
-    evaluate = AsyncMock(return_value=0)
-    app.state.redis = SimpleNamespace(eval=evaluate)
+    app.state.redis = redis
 
     transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
     async with httpx.AsyncClient(
@@ -74,122 +65,95 @@ async def api(
         base_url="http://test",
         headers={"Origin": ORIGIN, "X-Request-ID": "rate-limit-test", "X-Forwarded-For": IP},
     ) as client:
-        yield client, evaluate
+        yield client
 
 
 async def test_ip_budgets_are_checked_together_before_body_validation(
-    api: tuple[httpx.AsyncClient, AsyncMock],
+    api: httpx.AsyncClient,
 ) -> None:
-    client, evaluate = api
-    assert (await client.post(LOGIN, json={})).status_code == 422
-    assert (await client.get(LOGIN)).status_code == 405
-    assert (await client.get(f"{API}/openapi.json")).status_code == 200
-    assert (await client.get(f"{API}/docs")).status_code == 200
-    assert (await client.get(f"{API}0/anything")).status_code == 404
-    assert [call.args[1:] for call in evaluate.await_args_list] == [
-        (2, f"{PREFIX}api:ip:{IP}", f"{PREFIX}login:ip:{IP}", 60, 60, 60, 10),
-        (1, f"{PREFIX}api:ip:{IP}", 60, 60),
-    ]
+    for _ in range(2):
+        assert (await api.post(LOGIN, json={})).status_code == 422
+    assert (await api.post(LOGIN, json={})).status_code == 429
+    assert (await api.get(f"{API}/openapi.json")).status_code == 200
+    assert (await api.get(f"{API}/docs")).status_code == 200
+    assert (await api.get(f"{API}0/anything")).status_code == 404
+    # The route rejection and exempt paths leave four shared requests.
+    for _ in range(4):
+        assert (await api.get(LOGIN)).status_code == 405
+    assert (await api.get(LOGIN)).status_code == 429
 
 
 async def test_auth_budgets_are_independent_of_ip_checks_and_each_other(
-    api: tuple[httpx.AsyncClient, AsyncMock],
+    api: httpx.AsyncClient,
 ) -> None:
-    client, evaluate = api
     credentials = {"email": " Reader@Example.TEST ", "password": "dummy"}
-    confirmation = {"email": credentials["email"], "token": "Abc123"}
     other_ip = {"X-Forwarded-For": OTHER_IP}
-    evaluate.side_effect = [0, 9, 0, 0, 0, 0, 0, 7]
-
-    assert (await client.post(LOGIN, json=credentials)).status_code == 429
-    assert (await client.post(LOGIN, json=credentials, headers=other_ip)).status_code == 401
-    assert (await client.post(CONFIRM, json=confirmation)).status_code == 401
-    blocked = await client.post(CONFIRM, json=confirmation, headers=other_ip)
-    assert blocked.status_code == 429
-    assert blocked.headers["Retry-After"] == "7"
-
-    email = "reader@example.test"
-    assert [call.args[1:] for call in evaluate.await_args_list] == [
-        (2, f"{PREFIX}api:ip:{IP}", f"{PREFIX}login:ip:{IP}", 60, 60, 60, 10),
-        (1, f"{PREFIX}login:account_ip:{len(email)}:{email}:{IP}", 900, 10),
-        (2, f"{PREFIX}api:ip:{OTHER_IP}", f"{PREFIX}login:ip:{OTHER_IP}", 60, 60, 60, 10),
-        (1, f"{PREFIX}login:account_ip:{len(email)}:{email}:{OTHER_IP}", 900, 10),
-        (2, f"{PREFIX}api:ip:{IP}", f"{PREFIX}confirmation:ip:{IP}", 60, 60, 900, 20),
-        (1, f"{PREFIX}confirmation:email:{email}", 900, 5),
-        (2, f"{PREFIX}api:ip:{OTHER_IP}", f"{PREFIX}confirmation:ip:{OTHER_IP}", 60, 60, 900, 20),
-        (1, f"{PREFIX}confirmation:email:{email}", 900, 5),
-    ]
-
-
-async def test_password_reset_uses_its_own_ip_and_account_limits(
-    api: tuple[httpx.AsyncClient, AsyncMock],
-) -> None:
-    client, evaluate = api
-    reset = {"email": " Reader@Example.TEST ", "code": "Abc123", "new_password": "new-password"}
-    evaluate.side_effect = [0, 0, 0, 19, 23, 0, 0]
-
-    assert (await client.post(RESET_CONFIRM, json=reset)).status_code == 401
-    email_blocked = await client.post(
-        RESET_CONFIRM, json=reset, headers={"X-Forwarded-For": OTHER_IP}
-    )
-    assert email_blocked.status_code == 429
-    assert email_blocked.headers["Retry-After"] == "19"
-    ip_blocked = await client.post(RESET_CONFIRM, json={})
+    assert (await api.post(LOGIN, json=credentials)).status_code == 401
+    credentials["email"] = "reader@example.test"
+    assert (await api.post(LOGIN, json=credentials)).status_code == 429
+    assert (await api.post(LOGIN, json=credentials, headers=other_ip)).status_code == 401
+    confirmation = {"email": credentials["email"], "token": "Abc123"}
+    assert (await api.post(CONFIRM, json=confirmation)).status_code == 401
+    other_email = {**confirmation, "email": "other@example.test"}
+    ip_blocked = await api.post(CONFIRM, json=other_email)
     assert ip_blocked.status_code == 429
-    assert ip_blocked.headers["Retry-After"] == "23"
-    assert (
-        await client.post(CONFIRM, json={"email": reset["email"], "token": "Abc123"})
-    ).status_code == 401
+    assert int(ip_blocked.headers["Retry-After"]) > 0
+    blocked = await api.post(CONFIRM, json=confirmation, headers=other_ip)
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
 
-    email = "reader@example.test"
-    assert [call.args[1:] for call in evaluate.await_args_list] == [
-        (2, f"{PREFIX}api:ip:{IP}", f"{PREFIX}password_reset:ip:{IP}", 60, 60, 900, 20),
-        (1, f"{PREFIX}password_reset:email:{email}", 900, 5),
-        (2, f"{PREFIX}api:ip:{OTHER_IP}", f"{PREFIX}password_reset:ip:{OTHER_IP}", 60, 60, 900, 20),
-        (1, f"{PREFIX}password_reset:email:{email}", 900, 5),
-        (2, f"{PREFIX}api:ip:{IP}", f"{PREFIX}password_reset:ip:{IP}", 60, 60, 900, 20),
-        (2, f"{PREFIX}api:ip:{IP}", f"{PREFIX}confirmation:ip:{IP}", 60, 60, 900, 20),
-        (1, f"{PREFIX}confirmation:email:{email}", 900, 5),
-    ]
+
+async def test_password_reset_uses_its_own_ip_and_account_limits(api: httpx.AsyncClient) -> None:
+    reset = {"email": " Reader@Example.TEST ", "code": "Abc123", "new_password": "new-password"}
+    assert (await api.post(RESET_CONFIRM, json=reset)).status_code == 401
+    email_blocked = await api.post(RESET_CONFIRM, json=reset, headers={"X-Forwarded-For": OTHER_IP})
+    assert email_blocked.status_code == 429
+    assert int(email_blocked.headers["Retry-After"]) > 0
+    ip_blocked = await api.post(RESET_CONFIRM, json={})
+    assert ip_blocked.status_code == 429
+    assert int(ip_blocked.headers["Retry-After"]) > 0
+    assert (
+        await api.post(CONFIRM, json={"email": reset["email"], "token": "Abc123"})
+    ).status_code == 401
 
 
 @pytest.mark.parametrize("redis_available", [True, False])
 async def test_middleware_limit_errors_use_common_handlers(
-    api: tuple[httpx.AsyncClient, AsyncMock],
+    api: httpx.AsyncClient,
+    redis_test_server: tuple[Redis, RedisConfig],
+    monkeypatch: pytest.MonkeyPatch,
     redis_available: bool,
-    redis_logs: StringIO,
 ) -> None:
-    client, evaluate = api
-    evaluate.return_value = 12
-    if not redis_available:
-        evaluate.side_effect = RedisConnectionError("private diagnostic")
-
-    response = await client.post(LOGIN, json={"email": "reader@example.test", "password": "dummy"})
-
-    evaluate.assert_awaited_once()
-    assert response.headers["X-Request-ID"] == "rate-limit-test"
+    with monkeypatch.context() as patch:
+        if redis_available:
+            for _ in range(2):
+                assert (await api.post(LOGIN, json={})).status_code == 422
+        else:
+            patch.setattr(
+                redis_test_server[0],
+                "execute_command",
+                AsyncMock(side_effect=RedisConnectionError("private diagnostic")),
+            )
+        response = await api.post(LOGIN, json={})
+    assert len(response.headers["X-Request-ID"]) == 32
     assert response.headers["Access-Control-Allow-Origin"] == ORIGIN
-    assert response.headers["Access-Control-Expose-Headers"] == "Retry-After"
+    assert set(response.headers["Access-Control-Expose-Headers"].split(", ")) == {
+        "Retry-After",
+        "X-Request-ID",
+    }
     if redis_available:
         assert response.status_code == 429
-        assert response.headers["Retry-After"] == "12"
+        assert int(response.headers["Retry-After"]) > 0
         assert response.json() == {"detail": "Too many requests"}
     else:
         assert response.status_code == 503
         assert response.json() == {"detail": "Rate limit service unavailable"}
-        assert json.loads(redis_logs.getvalue()) == {
-            "level": "WARNING",
-            "logger": "src.core.redis",
-            "message": "Redis operation failed during rate limit check",
-            "request_id": "rate-limit-test",
-        }
 
 
 @pytest.mark.parametrize("release_before_timeout", [True, False])
 async def test_rate_limit_waits_for_a_redis_connection(
     monkeypatch: pytest.MonkeyPatch,
     redis_test_server: tuple[Redis, RedisConfig],
-    redis_logs: StringIO,
     release_before_timeout: bool,
 ) -> None:
     _, server_config = redis_test_server
@@ -212,38 +176,29 @@ async def test_rate_limit_waits_for_a_redis_connection(
         asyncio.TaskGroup() as tasks,
     ):
         app.state.redis = redis
-        pool = redis.connection_pool
-        waiting = asyncio.Event()
-        can_get_connection = pool.can_get_connection
-
-        def observe_availability() -> bool:
-            available = can_get_connection()
-            if not available:
-                waiting.set()
-            return available
-
-        monkeypatch.setattr(pool, "can_get_connection", observe_availability)
         async with redis.client():
+            acquiring = asyncio.Event()
+            acquire: Callable[[], Awaitable[object]] = redis.connection_pool.get_connection
+
+            async def observe_acquisition() -> object:
+                acquiring.set()
+                return await acquire()
+
+            monkeypatch.setattr(redis.connection_pool, "get_connection", observe_acquisition)
             request = tasks.create_task(
                 client.get(f"{API}/test-pool", headers={"X-Request-ID": "pool-wait-test"})
             )
-            await waiting.wait()
+            # The sole connection is held, so the HTTP request must stay pending.
+            _ = await acquiring.wait()
             assert not request.done()
             if not release_before_timeout:
                 await request
 
     response = request.result()
-    assert response.headers["X-Request-ID"] == "pool-wait-test"
+    assert len(response.headers["X-Request-ID"]) == 32
     if release_before_timeout:
         assert response.status_code == 200
         assert response.json() == {"ok": True}
-        assert not redis_logs.getvalue()
     else:
         assert response.status_code == 503
         assert response.json() == {"detail": "Rate limit service unavailable"}
-        assert json.loads(redis_logs.getvalue()) == {
-            "level": "WARNING",
-            "logger": "src.core.redis",
-            "message": "Redis pool wait timed out during rate limit check",
-            "request_id": "pool-wait-test",
-        }

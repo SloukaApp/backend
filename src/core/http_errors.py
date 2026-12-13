@@ -10,6 +10,7 @@ from fastapi.utils import is_body_allowed_for_status_code
 from starlette.exceptions import HTTPException
 
 from src.core.errors import RateLimitExceededError, RateLimitUnavailableError
+from src.core.logging import LogEvent
 from src.core.schemas import ErrorResponse
 
 logger = logging.getLogger(__name__)
@@ -64,8 +65,7 @@ async def handle_http_exception(_request: Request, exc: Exception) -> Response:
 
 
 async def handle_internal_error(_request: Request, exc: Exception) -> JSONResponse:
-    # Exception messages and arguments can contain credentials or personal data.
-    logger.error("Unhandled error type: %s.%s", type(exc).__module__, type(exc).__qualname__)
+    logger.error(LogEvent.UNHANDLED_ERROR, exc_info=exc)
     return error_response(status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal server error")
 
 

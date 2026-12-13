@@ -3,6 +3,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
+from src.core.logging import LogEvent
 from src.modules.mail.adapters import MailSender, SmtpDeliveryError
 from src.modules.mail.dto import CodeEmail
 
@@ -69,9 +70,7 @@ class MailService:
                 )
             except SmtpDeliveryError:
                 if attempt == self._max_retries:
-                    logger.warning(
-                        "Auth email delivery attempts exhausted", extra={"subject": subject}
-                    )
+                    logger.warning(LogEvent.DELIVERY_EXHAUSTED)
                     return
                 await asyncio.sleep(0.25 * (attempt + 1))
             else:

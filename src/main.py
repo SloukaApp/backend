@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -9,11 +10,13 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from src.core import http_errors as core_http
 from src.core.config import API_V1_PREFIX, get_settings
 from src.core.db import build_engine, build_session_factory
-from src.core.logging import setup_logging
+from src.core.logging import LogEvent, setup_logging
 from src.core.middleware.error_handling import ErrorHandlingMiddleware
 from src.core.middleware.rate_limit import RateLimitMiddleware
-from src.core.middleware.request_id import RequestIdMiddleware
+from src.core.middleware.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
+from src.core.middleware.telemetry import TelemetryMiddleware
 from src.core.redis import build_redis
+from src.core.telemetry import telemetry
 from src.modules.auth import http_errors as auth_http
 from src.modules.auth.router import router as auth_router
 from src.modules.decks import http_errors as decks_http
@@ -30,18 +33,21 @@ from src.modules.users.router import router as users_router
 from src.worker.broker import build_broker
 from src.worker.queue import TaskiqAuthMailQueue
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     settings = get_settings()
     async with AsyncExitStack() as cleanup:
+        app.state.telemetry = await cleanup.enter_async_context(telemetry(settings))
         engine = build_engine(settings.db)
-        cleanup.push_async_callback(engine.dispose)
+        _ = cleanup.push_async_callback(engine.dispose)
         redis = build_redis(settings.redis)
-        cleanup.push_async_callback(redis.aclose)
+        _ = cleanup.push_async_callback(redis.aclose)
 
         broker = build_broker(settings.redis)
-        cleanup.push_async_callback(broker.shutdown)
+        _ = cleanup.push_async_callback(broker.shutdown)
         mail_queue = TaskiqAuthMailQueue(broker, settings.redis.socket_timeout)
         app.state.confirmation_queue = mail_queue
         app.state.password_reset_queue = mail_queue
@@ -58,7 +64,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             )
         )
         app.state.verbum_client = VerbumClient(http, settings.verbum)
+        logger.info(LogEvent.API_STARTED)
         yield
+    logger.info(LogEvent.API_STOPPED)
 
 
 def create_app() -> FastAPI:
@@ -69,6 +77,14 @@ def create_app() -> FastAPI:
         title="Slouka API",
         version="0.1.0",
         lifespan=lifespan,
+        # Only our middleware may create HTTP spans and select request attributes.
+        telemetry={
+            "auto_configure": False,
+            "tracing": False,
+            "operation_spans": False,
+            "metrics": False,
+            "logs": False,
+        },
         openapi_url=f"{API_V1_PREFIX}/openapi.json",
         docs_url=f"{API_V1_PREFIX}/docs",
         redoc_url=None,
@@ -94,8 +110,9 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["Retry-After"],
+        expose_headers=["Retry-After", REQUEST_ID_HEADER],
     )
+    app.add_middleware(TelemetryMiddleware)
     app.add_middleware(RequestIdMiddleware)
 
     api_router = APIRouter(

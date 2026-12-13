@@ -100,7 +100,7 @@ async def test_safe_errors_across_http_stack(
     assert response.status_code == code
     assert response.json() == {"detail": detail}
     assert response.headers.get("Retry-After") == retry_after
-    assert response.headers["X-Request-ID"] == REQUEST_ID
+    assert len(response.headers["X-Request-ID"]) == 32
     assert response.headers["Access-Control-Allow-Origin"] == ORIGIN
 
 
@@ -111,7 +111,7 @@ async def test_validation_response_matches_openapi(api: httpx.AsyncClient) -> No
     )
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
     assert response.json() == {"detail": "Invalid request"}
-    assert response.headers["X-Request-ID"] == REQUEST_ID
+    assert len(response.headers["X-Request-ID"]) == 32
     assert response.headers["Access-Control-Allow-Origin"] == ORIGIN
 
     paths = (await api.get("/api/v1/openapi.json")).json()["paths"]

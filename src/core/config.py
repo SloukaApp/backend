@@ -1,7 +1,8 @@
 import logging
+from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Self
+from typing import ClassVar, Self
 
 from pydantic import (
     BaseModel,
@@ -27,8 +28,14 @@ MIN_ACTIVE_DEVICES = 5
 MIN_CACHE_TTL_DAYS = 30
 
 
+class Environment(StrEnum):
+    DEVELOPMENT = "development"
+    SANDBOX = "sandbox"
+    PRODUCTION = "production"
+
+
 class AppConfig(BaseModel):
-    env: str = "development"
+    env: Environment = Environment.DEVELOPMENT
     base_url: str = "http://localhost:8000"
     allowed_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8000"])
     trusted_proxies: list[str] = Field(default_factory=list)
@@ -61,7 +68,7 @@ class RedisConfig(BaseModel):
 
 
 class AuthConfig(BaseModel):
-    model_config = ConfigDict(hide_input_in_errors=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(hide_input_in_errors=True)
 
     jwt_secret: SecretStr = Field(min_length=32)
     confirmation_secret: SecretStr = Field(min_length=32)
@@ -180,7 +187,7 @@ class LoggingConfig(BaseModel):
 class DatabaseSettings(BaseSettings):
     db: PostgresConfig
 
-    model_config = SettingsConfigDict(
+    model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
         env_file=ENV_FILE,
         env_file_encoding="utf-8",
         env_nested_delimiter="__",
@@ -189,14 +196,33 @@ class DatabaseSettings(BaseSettings):
 
 
 class ProcessSettings(DatabaseSettings):
-    model_config = SettingsConfigDict(hide_input_in_errors=True)
+    model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(hide_input_in_errors=True)
 
     redis: RedisConfig
     auth: AuthConfig
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
 
+class LogfireConfig(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(hide_input_in_errors=True)
+    enabled: bool = False
+    token: SecretStr | None = None
+    sample_ratio: float = Field(default=1.0, ge=0, le=1)
+    version: str = Field(default="local", min_length=1)
+
+    @model_validator(mode="after")
+    def validate_export_token(self) -> Self:
+        if not self.enabled:
+            return self
+        token = self.token.get_secret_value() if self.token else ""
+        # Logfire splits comma-separated tokens and forwards each as an HTTP header.
+        if not token or "," in token or not all("!" <= char <= "~" for char in token):
+            raise ValueError("Logfire export requires a single valid token")
+        return self
+
+
 class Settings(ProcessSettings):
+    logfire: LogfireConfig = Field(default_factory=LogfireConfig)
     app: AppConfig = Field(default_factory=AppConfig)
     http: HttpClientConfig = Field(default_factory=HttpClientConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)

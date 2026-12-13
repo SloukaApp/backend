@@ -44,3 +44,14 @@ make up
 чтобы получить токены доступа и обновления.
 
 `make ps` покажет состояние сервисов, `make logs` — логи, `make stop` остановит окружение.
+
+## Метрики и трассировка
+
+Для локального запуска Logfire не нужен. Чтобы включить экспорт, задайте в `.env`
+`LOGFIRE__ENABLED=true` и укажите ключ проекта Logfire EU в `LOGFIRE__TOKEN`.
+Перезапустите API.
+
+На [дашборде Logfire](https://logfire-eu.pydantic.dev/mark-cesium/slouka/dashboards/slouka-backend-http)
+выберите окружение из `APP__ENV` — `development` (по умолчанию), `sandbox` или `production`.
+По заголовку ответа `X-Request-ID` можно найти запрос в логах по полю `request_id`
+и сохранённую трассу в Logfire по `trace_id`.

@@ -1,6 +1,8 @@
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -8,7 +10,7 @@ from taskiq import Context, TaskiqDepends, TaskiqEvents, TaskiqState
 
 from src.core.config import get_worker_settings
 from src.core.db import build_engine, build_session_factory
-from src.core.logging import setup_logging
+from src.core.logging import LogEvent, setup_logging
 from src.core.request_context import request_id_scope
 from src.core.uow import UnitOfWork
 from src.modules.auth.service import AuthService
@@ -18,6 +20,8 @@ from src.modules.users.service import UsersService
 from src.worker.broker import TASK_LEASE_SECONDS, build_broker
 from src.worker.queue import CONFIRMATION_TASK, PASSWORD_RESET_TASK
 from src.worker.tasks.auth_mail import deliver_confirmation, deliver_password_reset
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True, frozen=True)
@@ -39,12 +43,14 @@ async def startup(state: TaskiqState) -> None:
     state.dependencies = WorkerDependencies(
         engine, build_session_factory(engine), SmtpMailer(settings.smtp)
     )
+    logger.info(LogEvent.WORKER_STARTED)
 
 
 @broker.on_event(TaskiqEvents.WORKER_SHUTDOWN)
 async def shutdown(state: TaskiqState) -> None:
-    dependencies: WorkerDependencies = state.dependencies
+    dependencies = cast(WorkerDependencies, state.dependencies)
     await dependencies.engine.dispose()
+    logger.info(LogEvent.WORKER_STOPPED)
 
 
 @broker.task(task_name=CONFIRMATION_TASK, ack_type="manual")
@@ -67,7 +73,7 @@ async def _run_mail_task(
     context: Context,
     deliver: Callable[[UUID, UnitOfWork, AuthService, MailService], Awaitable[None]],
 ) -> None:
-    dependencies: WorkerDependencies = context.state.dependencies
+    dependencies = cast(WorkerDependencies, context.state.dependencies)
     uow = UnitOfWork(dependencies.session_factory)
     auth = AuthService(uow, UsersService(uow), settings.auth)
     mail = MailService(dependencies.mailer, settings.smtp.max_retries)

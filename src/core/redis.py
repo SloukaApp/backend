@@ -5,6 +5,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
 
 from src.core.config import RedisConfig
+from src.core.logging import LogEvent
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ def log_redis_failure(operation: str, error: RedisError) -> None:
         and error.args == ("No connection available.",)
         and isinstance(error.__cause__, TimeoutError)
     ):
-        logger.warning("Redis pool wait timed out during %s", operation)
+        event = LogEvent.REDIS_TIMEOUT
     else:
-        logger.warning("Redis operation failed during %s", operation)
+        event = LogEvent.REDIS_FAILURE
+    logger.warning(event, extra={"operation": operation})

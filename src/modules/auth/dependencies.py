@@ -5,6 +5,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from src.core.dependencies import RedisDep, SettingsDep, UoWDep, get_client_ip
 from src.core.rate_limit import RateLimiter
+from src.core.telemetry import stage
 from src.modules.auth.adapters import ConfirmationQueue, PasswordResetQueue
 from src.modules.auth.dto import Principal
 from src.modules.auth.errors import EmailUnconfirmedError, InvalidAccessError
@@ -71,8 +72,9 @@ async def get_principal(
 ) -> Principal:
     if credentials is None:
         raise InvalidAccessError()
-    async with uow:
-        principal, _ = await service.authenticate(credentials.credentials)
+    with stage("auth.authenticate"):
+        async with uow:
+            principal, _ = await service.authenticate(credentials.credentials)
         return principal
 
 
@@ -83,8 +85,9 @@ async def get_current_user(
 ) -> UserState:
     if credentials is None:
         raise InvalidAccessError()
-    async with uow:
-        _, account = await service.authenticate(credentials.credentials)
+    with stage("auth.authenticate"):
+        async with uow:
+            _, account = await service.authenticate(credentials.credentials)
         return account
 
 

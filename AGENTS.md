@@ -116,7 +116,7 @@ async with uow:
 
 - Routers contain no SQL or business decisions. Services never import transport. Domain code has no I/O, session, configuration, or clock access. Services depend on external-client `Protocol` interfaces unless the module rules explicitly allow concrete clients; clients are wired in composition roots.
 - Absolute imports rooted at `src`; relative cross-module imports forbidden. `core` never imports `modules` (sole exception: the ORM metadata aggregator Alembic needs). Beyond module skeletons, create only files with real content; no speculative helpers or empty packages.
-- Generate UUIDv7 in application code; never assign generated/trigger-maintained columns such as `updated_at`.
+- Generate entity UUIDs as UUIDv7 in application code; never assign generated/trigger-maintained columns such as `updated_at`.
 - Store event instants in UTC using `timestamptz`; derive local dates using the user's validated IANA timezone. Keep local reminder times and delivery dates distinct from instants.
 - Store structured content in related PostgreSQL tables, not JSONB, arrays of answer options, or JSON encoded as text.
 - `numeric` columns computed in `Decimal`; never binary `float`. No N+1 aggregates.
@@ -145,6 +145,7 @@ async with uow:
 - Secrets from environment only; read them via `src/core/config.py`.
 - API and worker require distinct random `AUTH__JWT_SECRET` and `AUTH__CONFIRMATION_SECRET` values, each at least 32 characters. Keep validation errors free of secret values.
 - Store personal data required by a feature in its intended tables, including account email and necessary profile data.
+- Use static `LogEvent` messages for application logs and pass only safe structured fields explicitly allowed by `JsonFormatter` in `src/core/logging.py`.
 
 **Ask first**
 
@@ -178,3 +179,9 @@ uv run alembic check
 - Follow Conventional Commits for every commit message. Always create commits with `git commit -s` to add the `Signed-off-by` trailer.
 - Do not report completion with lint/type failures outstanding.
 - Where these rules conflict with observed code, stop and ask — do not silently pick a side.
+
+## HTTP telemetry
+
+- Generate a fresh server-owned nonzero random 128-bit ID encoded as 32 hexadecimal characters on public HTTP ingress. Ignore caller-supplied X-Request-ID and tracing context. Use the same value for the response X-Request-ID, structured request_id and any exported trace_id, including early errors. Keep ID generation independent of sampling and export.
+- Record HTTP metrics for every request when telemetry is enabled, independently of trace sampling. Use route templates and bounded labels. Never attach identifiers to metric labels or export raw URLs, parameters, IPs, credentials, personal data, exception text or Redis keys. Instrument stages explicitly with safe attributes.
+- HTTP middleware owns request counts, duration, concurrency and safe access logs. Record semantic events at the decision point through telemetry helpers. RateLimiter reports each exhausted budget independently of the HTTP status count.

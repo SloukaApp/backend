@@ -1,10 +1,12 @@
-from typing import cast
+from dataclasses import dataclass, field
+from typing import Literal, cast
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from src.core.errors import RateLimitExceededError, RateLimitUnavailableError
 from src.core.redis import log_redis_failure
+from src.core.telemetry import record_rate_limit_rejection, stage
 
 # One hash stores the two adjacent fixed intervals. Rejected requests never write.
 _SCRIPT = """
@@ -12,6 +14,7 @@ local time = redis.call('TIME')
 local now = tonumber(time[1]) + tonumber(time[2]) / 1000000
 local states = {}
 local retry = 0
+local denied = {}
 for i, key in ipairs(KEYS) do
     local window = tonumber(ARGV[2 * i - 1])
     local maximum = tonumber(ARGV[2 * i])
@@ -29,6 +32,7 @@ for i, key in ipairs(KEYS) do
     end
     local estimate = current + previous * (1 - elapsed / window)
     if estimate + 1 > maximum then
+        table.insert(denied, i)
         local delay
         if current + 1 <= maximum and previous > 0 then
             delay = window * (current + previous + 1 - maximum) / previous - elapsed
@@ -43,7 +47,7 @@ for i, key in ipairs(KEYS) do
     end
     states[i] = {interval, current, previous, window}
 end
-if retry > 0 then return retry end
+if retry > 0 then return {retry, unpack(denied)} end
 for i, key in ipairs(KEYS) do
     local state = states[i]
     redis.call('HSET', key, 'interval', state[1],
@@ -54,21 +58,55 @@ return 0
 """
 
 
+type IpBudgetName = Literal[
+    "api:ip",
+    "search:ip",
+    "login:ip",
+    "confirmation:ip",
+    "password_reset:ip",
+]
+type BudgetName = (
+    IpBudgetName
+    | Literal[
+        "login:account_ip",
+        "confirmation:email",
+        "password_reset:email",
+    ]
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Budget:
+    name: BudgetName
+    subject: str = field(repr=False)
+    window: int
+    maximum: int
+
+
 class RateLimiter:
     def __init__(self, redis: Redis, key_prefix: str) -> None:
         self.redis = redis
         self.key_prefix = key_prefix
 
-    async def check_many(self, budgets: list[tuple[str, int, int]]) -> None:
+    async def check_many(self, budgets: list[Budget]) -> None:
         """Check all budgets atomically; a denial consumes none of them."""
-        keys = [f"{self.key_prefix}:rate_limit:{{rate_limit}}:{item[0]}" for item in budgets]
+        keys = [
+            f"{self.key_prefix}:rate_limit:{{rate_limit}}:{item.name}:{item.subject}"
+            for item in budgets
+        ]
         arguments: list[int] = []
-        for _, window, maximum in budgets:
-            arguments.extend((window, maximum))
+        for budget in budgets:
+            arguments.extend((budget.window, budget.maximum))
         try:
-            result = cast(int, await self.redis.eval(_SCRIPT, len(keys), *keys, *arguments))
+            with stage("rate_limit.check"):
+                result = cast(
+                    int | list[int], await self.redis.eval(_SCRIPT, len(keys), *keys, *arguments)
+                )
         except RedisError as exc:
             log_redis_failure("rate limit check", exc)
             raise RateLimitUnavailableError() from exc
-        if result:
-            raise RateLimitExceededError(result)
+        if isinstance(result, list):
+            retry, *indices = result
+            denied: tuple[BudgetName, ...] = tuple(budgets[i - 1].name for i in indices)
+            record_rate_limit_rejection(denied)
+            raise RateLimitExceededError(retry)

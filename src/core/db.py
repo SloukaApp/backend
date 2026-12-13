@@ -41,6 +41,7 @@ def constraint_details(exc: IntegrityError) -> tuple[str | None, str | None]:
 def build_engine(config: PostgresConfig) -> AsyncEngine:
     return create_async_engine(
         url=config.url,
+        hide_parameters=True,
         echo=config.echo,
         echo_pool=config.echo_pool,
         pool_size=config.pool_size,

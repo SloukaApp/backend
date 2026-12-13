@@ -4,6 +4,7 @@ from hmac import compare_digest
 from uuid import UUID, uuid7
 
 from src.core.config import AuthConfig
+from src.core.logging import LogEvent
 from src.core.uow import UnitOfWork
 from src.modules.auth import repository
 from src.modules.auth.adapters import decode_access
@@ -71,7 +72,7 @@ class AuthService:
         try:
             account = await self.users.verify_credentials(email, password)
         except InvalidCredentialsError:
-            logger.warning("Login credentials rejected")
+            logger.warning(LogEvent.LOGIN_REJECTED)
             raise
         if not account.email_confirmed:
             raise EmailUnconfirmedError()

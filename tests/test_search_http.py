@@ -221,37 +221,6 @@ async def test_invalid_cached_result_is_replaced(dictionary_api: DictionaryAPI) 
     assert len(upstream.calls) == 2
 
 
-async def test_search_checks_route_ip_budget_on_cache_hits(dictionary_api: DictionaryAPI) -> None:
-    api, _, redis, upstream, _ = dictionary_api
-    redis.eval.side_effect = [0, 0, 7, 0]
-    params = {"query": "хутка"}
-
-    for _ in range(2):
-        assert (await api.get("/api/v1/search", params=params)).status_code == 200
-    blocked = await api.get("/api/v1/search", params=params)
-    assert blocked.status_code == 429
-    assert blocked.headers["Retry-After"] == "7"
-    assert len(upstream.calls) == 1
-    assert (await api.get("/api/v1/translate", params=params)).status_code == 200
-
-    prefix = "slouka:rate_limit:{rate_limit}:"
-    search_budgets = (
-        2,
-        f"{prefix}api:ip:127.0.0.1",
-        f"{prefix}search:ip:127.0.0.1",
-        60,
-        60,
-        60,
-        10,
-    )
-    assert [call.args[1:] for call in redis.eval.await_args_list] == [
-        search_budgets,
-        search_budgets,
-        search_budgets,
-        (1, f"{prefix}api:ip:127.0.0.1", 60, 60),
-    ]
-
-
 async def test_search_cache_hit_consumes_redis_rate_limit(
     monkeypatch: pytest.MonkeyPatch,
     dictionary_settings: Settings,
@@ -272,6 +241,7 @@ async def test_search_cache_hit_consumes_redis_rate_limit(
         assert blocked.status_code == 429
         assert int(blocked.headers["Retry-After"]) > 0
         assert len(upstream.calls) == 1
+        assert (await api.get("/api/v1/translate", params=params)).status_code == 200
 
 
 async def test_disabled_operation_skips_upstream(dictionary_api: DictionaryAPI) -> None:

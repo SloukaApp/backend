@@ -5,7 +5,7 @@ from redis.asyncio import BlockingConnectionPool, Redis
 
 from src.core.config import RedisConfig
 from src.core.errors import RateLimitExceededError
-from src.core.rate_limit import RateLimiter
+from src.core.rate_limit import Budget, RateLimiter
 from src.core.redis import build_redis
 
 
@@ -30,7 +30,7 @@ async def test_last_allowed_request_and_recovery(
 ) -> None:
     redis, config = redis_test_server
     limiter = RateLimiter(redis, config.key_prefix)
-    budgets = [("search", 2, 2)]
+    budgets = [Budget("search:ip", "search", 2, 2)]
 
     await limiter.check_many(budgets)
     await limiter.check_many(budgets)
@@ -58,14 +58,14 @@ async def test_previous_window_still_counts_after_rollover(
 
     # Seed a request accepted in the previous interval and one old enough to ignore.
     for subject, stored_interval in (("previous", interval - 1), ("older", interval - 2)):
-        key = f"{config.key_prefix}:rate_limit:{{rate_limit}}:{subject}"
+        key = f"{config.key_prefix}:rate_limit:{{rate_limit}}:api:ip:{subject}"
         await redis.hset(key, mapping={"interval": stored_interval, "current": 1, "previous": 0})
         await redis.expire(key, 2 * window)
 
     with pytest.raises(RateLimitExceededError) as denied:
-        await limiter.check_many([("previous", window, 1)])
+        await limiter.check_many([Budget("api:ip", "previous", window, 1)])
     assert 0 < denied.value.retry_after_seconds <= window
-    await limiter.check_many([("older", window, 1)])
+    await limiter.check_many([Budget("api:ip", "older", window, 1)])
 
 
 @pytest.mark.parametrize("exhausted_first", [True, False])
@@ -74,8 +74,8 @@ async def test_denial_preserves_other_budget(
 ) -> None:
     redis, config = redis_test_server
     limiter = RateLimiter(redis, config.key_prefix)
-    exhausted = ("exhausted", 60, 1)
-    available = ("available", 60, 2)
+    exhausted = Budget("api:ip", "exhausted", 60, 1)
+    available = Budget("search:ip", "available", 60, 2)
     await limiter.check_many([exhausted, available])
 
     budgets = [exhausted, available] if exhausted_first else [available, exhausted]
@@ -85,3 +85,15 @@ async def test_denial_preserves_other_budget(
     await limiter.check_many([available])
     with pytest.raises(RateLimitExceededError):
         await limiter.check_many([available])
+
+
+async def test_retry_after_covers_longest_denied_budget(
+    redis_test_server: tuple[Redis, RedisConfig],
+) -> None:
+    redis, config = redis_test_server
+    limiter = RateLimiter(redis, config.key_prefix)
+    budgets = [Budget("api:ip", "shared", 60, 1), Budget("search:ip", "specific", 300, 1)]
+    await limiter.check_many(budgets)
+    with pytest.raises(RateLimitExceededError) as denied:
+        await limiter.check_many(budgets)
+    assert 299 <= denied.value.retry_after_seconds <= 600
