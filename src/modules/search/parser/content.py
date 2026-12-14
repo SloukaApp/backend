@@ -61,6 +61,7 @@ def text_parts(
     *,
     skip: tuple[Node, ...] = (),
     separate_examples: bool = False,
+    example_separator: str | None = None,
 ) -> list[Text]:
     result: list[Text] = []
     buffer: list[str] = []
@@ -78,6 +79,13 @@ def text_parts(
 
     def visit(item: Node | str) -> None:
         if isinstance(item, str):
+            if example_separator and not separate_examples and example_separator in item:
+                first, *remaining = item.split(example_separator)
+                buffer.append(first)
+                for fragment in remaining:
+                    flush()
+                    buffer.append(fragment)
+                return
             buffer.append(item)
             return
         if id(item) in skipped:
@@ -91,6 +99,12 @@ def text_parts(
         if part_type is not None:
             flush()
             text = clean(item.text())
+            if part_type is Example and example_separator and example_separator in text:
+                result.extend(
+                    Example(part.text, part.labels)
+                    for part in text_parts(item, example_separator=example_separator)
+                )
+                return
             if text:
                 if (
                     part_type is Note

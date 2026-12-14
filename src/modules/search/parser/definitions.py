@@ -74,7 +74,10 @@ def parse_definition(root: Node, *, tsbm: bool) -> DefinitionEntry:
             current = Sense(int(number_node.text().strip().rstrip(".")) if number_node else None)
             result.definitions.append(current)
         parts = text_parts(
-            paragraph, skip=(number_node,) if number_node else (), separate_examples=True
+            paragraph,
+            skip=(number_node,) if number_node else (),
+            separate_examples=True,
+            example_separator="□" if tsbm else None,
         )
         current.parts.extend(_attach_citations(parts) if tsbm else parts)
     return result

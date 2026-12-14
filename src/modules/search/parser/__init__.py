@@ -7,7 +7,7 @@ from src.modules.search.parser.html import entry_roots
 from src.modules.search.parser.synonyms import parse_synonyms
 from src.modules.search.parser.translations import TranslationEntry, parse_translation
 
-PARSER_VERSION = "7"
+PARSER_VERSION = "8"
 DICTIONARY_NAMES = {
     "tsblm2022": "Тлумачальны слоўнік беларускай літаратурнай мовы (2022)",
     "tsbm": "Тлумачальны слоўнік беларускай мовы (1977–1984)",
