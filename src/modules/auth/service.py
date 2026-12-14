@@ -5,6 +5,7 @@ from uuid import UUID, uuid7
 
 from src.core.config import AuthConfig
 from src.core.logging import LogEvent
+from src.core.telemetry import stage
 from src.core.uow import UnitOfWork
 from src.modules.auth import repository
 from src.modules.auth.adapters import decode_access
@@ -33,6 +34,8 @@ from src.modules.auth.errors import (
     InvalidConfirmationError,
     InvalidPasswordResetError,
     InvalidRefreshError,
+    TokenRejection,
+    token_rejection,
 )
 from src.modules.auth.models import Device, EmailConfirmation, PasswordReset, RefreshToken
 from src.modules.users.dto import CreateUserInput, UserState
@@ -40,6 +43,10 @@ from src.modules.users.errors import InvalidCredentialsError, UserNotFoundError
 from src.modules.users.service import UsersService
 
 logger = logging.getLogger(__name__)
+
+
+def _login_rejection(exc: Exception) -> str | None:
+    return "invalid_login" if isinstance(exc, InvalidCredentialsError) else None
 
 
 class AuthService:
@@ -57,20 +64,23 @@ class AuthService:
 
     async def authenticate(self, token: str) -> tuple[Principal, UserState]:
         """Raise InvalidAccessError for invalid JWT or absent account."""
-        user_id, device_id = decode_access(token, self.config.jwt_secret.get_secret_value())
-        account = await self._authenticated_account(user_id)
+        with stage("auth.jwt.verify", rejection=token_rejection):
+            user_id, device_id = decode_access(token, self.config.jwt_secret.get_secret_value())
+        with stage("auth.account.load", rejection=token_rejection):
+            account = await self._authenticated_account(user_id)
         return Principal(user_id=user_id, device_id=device_id), account
 
     async def _authenticated_account(self, user_id: UUID, *, for_update: bool = False) -> UserState:
         try:
             return await self.users.get_account(user_id, for_update=for_update)
         except UserNotFoundError as exc:
-            raise InvalidAccessError() from exc
+            raise InvalidAccessError(reason=TokenRejection.ACCOUNT_MISSING) from exc
 
     async def login(self, email: str, password: str) -> TokenPair:
         """Raise InvalidCredentialsError, EmailUnconfirmedError, or DeviceLimitError."""
         try:
-            account = await self.users.verify_credentials(email, password)
+            with stage("auth.login.verify", rejection=_login_rejection):
+                account = await self.users.verify_credentials(email, password)
         except InvalidCredentialsError:
             logger.warning(LogEvent.LOGIN_REJECTED)
             raise
@@ -103,24 +113,32 @@ class AuthService:
 
     async def refresh(self, raw: str) -> TokenPair:
         """Raise InvalidRefreshError; used tokens never revoke another authorization."""
-        digest = token_hash(raw)
-        owner = await repository.refresh_owner(self.uow.session, digest)
-        if owner is None:
-            raise InvalidRefreshError()
-        try:
-            await self.users.get_account(owner, for_update=True)
-        except UserNotFoundError as exc:
-            raise InvalidRefreshError() from exc
-        token = await repository.get_refresh(self.uow.session, digest)
-        now = datetime.now(UTC)
-        if token is None or token.revoked_at is not None or token.expires_at <= now:
-            raise InvalidRefreshError()
-        device = await repository.get_owned_device(self.uow.session, owner, token.device_id)
-        if device is None:
-            raise InvalidRefreshError()
-        token.revoked_at = now
-        await repository.flush(self.uow.session)
-        return await self._issue(device, now)
+        with stage("auth.refresh.owner", rejection=token_rejection):
+            digest = token_hash(raw)
+            owner = await repository.refresh_owner(self.uow.session, digest)
+            if owner is None:
+                raise InvalidRefreshError()
+        with stage("auth.refresh.account", rejection=token_rejection):
+            try:
+                await self.users.get_account(owner, for_update=True)
+            except UserNotFoundError as exc:
+                raise InvalidRefreshError(reason=TokenRejection.ACCOUNT_MISSING) from exc
+        with stage("auth.refresh.validate", rejection=token_rejection):
+            token = await repository.get_refresh(self.uow.session, digest)
+            now = datetime.now(UTC)
+            if token is None:
+                raise InvalidRefreshError()
+            if token.revoked_at is not None:
+                raise InvalidRefreshError(reason=TokenRejection.REVOKED)
+            if token.expires_at <= now:
+                raise InvalidRefreshError(reason=TokenRejection.EXPIRED)
+            device = await repository.get_owned_device(self.uow.session, owner, token.device_id)
+            if device is None:
+                raise InvalidRefreshError(reason=TokenRejection.DEVICE_MISSING)
+        with stage("auth.refresh.rotate"):
+            token.revoked_at = now
+            await repository.flush(self.uow.session)
+            return await self._issue(device, now)
 
     async def devices(self, user_id: UUID, limit: int, offset: int) -> DevicePage:
         """Raise InvalidAccessError for absent account."""

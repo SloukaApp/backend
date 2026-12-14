@@ -2,9 +2,9 @@ from typing import Protocol
 from uuid import UUID
 
 import jwt
-from jwt.exceptions import InvalidTokenError
+from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
 
-from src.modules.auth.errors import InvalidAccessError
+from src.modules.auth.errors import InvalidAccessError, TokenRejection
 
 
 class ConfirmationQueue(Protocol):
@@ -26,5 +26,7 @@ def decode_access(token: str, secret: str) -> tuple[UUID, UUID]:
         if claims["type"] != "access":
             raise InvalidAccessError()
         return UUID(claims["sub"]), UUID(claims["device_id"])
+    except ExpiredSignatureError as exc:
+        raise InvalidAccessError(reason=TokenRejection.EXPIRED) from exc
     except (InvalidTokenError, ValueError, TypeError, AttributeError) as exc:
         raise InvalidAccessError() from exc

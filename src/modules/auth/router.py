@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 
 from src.core.dependencies import UoWDep
 from src.core.http_errors import error_responses
+from src.core.telemetry import stage
 from src.modules.auth.dependencies import (
     AuthServiceDep,
     ConfirmationQueueDep,
@@ -15,6 +16,7 @@ from src.modules.auth.dependencies import (
     check_password_reset,
 )
 from src.modules.auth.dto import PasswordResetInput
+from src.modules.auth.errors import token_rejection
 from src.modules.auth.schemas import (
     ConfirmationRequest,
     CredentialsRequest,
@@ -118,9 +120,10 @@ async def login(data: CredentialsRequest, uow: UoWDep, service: AuthServiceDep) 
     ),
 )
 async def refresh(data: RefreshRequest, uow: UoWDep, service: AuthServiceDep) -> TokenResponse:
-    async with uow:
-        result = await service.refresh(data.refresh_token)
-        return TokenResponse(**result.model_dump())
+    with stage("auth.refresh", rejection=token_rejection):
+        async with uow:
+            result = await service.refresh(data.refresh_token)
+            return TokenResponse(**result.model_dump())
 
 
 @router.get(

@@ -8,7 +8,12 @@ from src.core.rate_limit import RateLimiter
 from src.core.telemetry import stage
 from src.modules.auth.adapters import ConfirmationQueue, PasswordResetQueue
 from src.modules.auth.dto import Principal
-from src.modules.auth.errors import EmailUnconfirmedError, InvalidAccessError
+from src.modules.auth.errors import (
+    EmailUnconfirmedError,
+    InvalidAccessError,
+    TokenRejection,
+    token_rejection,
+)
 from src.modules.auth.rate_limit import AuthRateLimits
 from src.modules.auth.schemas import ConfirmationRequest, CredentialsRequest, PasswordResetConfirm
 from src.modules.auth.service import AuthService
@@ -65,30 +70,35 @@ def get_password_reset_queue(request: Request) -> PasswordResetQueue:
 PasswordResetQueueDep = Annotated[PasswordResetQueue, Depends(get_password_reset_queue)]
 
 
-async def get_principal(
+async def _authenticate(
+    request: Request,
     uow: UoWDep,
     service: AuthServiceDep,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> Principal:
-    if credentials is None:
-        raise InvalidAccessError()
-    with stage("auth.authenticate"):
+) -> tuple[Principal, UserState]:
+    with stage("auth.authenticate", rejection=token_rejection):
+        if credentials is None:
+            reason = (
+                TokenRejection.INVALID
+                if request.headers.get("authorization")
+                else TokenRejection.MISSING
+            )
+            raise InvalidAccessError(reason=reason)
         async with uow:
-            principal, _ = await service.authenticate(credentials.credentials)
-        return principal
+            return await service.authenticate(credentials.credentials)
 
 
-async def get_current_user(
-    uow: UoWDep,
-    service: AuthServiceDep,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> UserState:
-    if credentials is None:
-        raise InvalidAccessError()
-    with stage("auth.authenticate"):
-        async with uow:
-            _, account = await service.authenticate(credentials.credentials)
-        return account
+AuthenticatedDep = Annotated[tuple[Principal, UserState], Depends(_authenticate)]
+
+
+async def get_principal(authenticated: AuthenticatedDep) -> Principal:
+    principal, _ = authenticated
+    return principal
+
+
+async def get_current_user(authenticated: AuthenticatedDep) -> UserState:
+    _, account = authenticated
+    return account
 
 
 async def get_confirmed_user(account: Annotated[UserState, Depends(get_current_user)]) -> UserState:
