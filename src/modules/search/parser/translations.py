@@ -118,7 +118,43 @@ def _rbs_header_parts(header: Node, head: Node, homonym: Node | None) -> tuple[N
     return grammar, translation
 
 
+def _apply_rbs_edits(node: Node) -> None:
+    """Keep the corrected reading of editorial del/ins pairs."""
+    children: list[Node | str] = []
+    for child in node.children:
+        if isinstance(child, Node):
+            if child.tag == "del":
+                continue
+            _apply_rbs_edits(child)
+            if child.tag == "ins":
+                children.extend(child.children)
+                continue
+        children.append(child)
+    node.children = children
+
+
+def _collect_variants(header: Node, heads: list[Node], homonym: Node | None) -> None:
+    """Stop at translation text. Some entries repeat a Russian form after its translation."""
+    kept: list[Node | str] = []
+    for index, child in enumerate(header.children):
+        if child is heads[0] or child is homonym:
+            kept.append(child)
+        elif isinstance(child, str):
+            if clean(child) not in {"", ",", ";", "и"}:
+                break
+        elif child.tag == "i":
+            if clean(child.text()) != "и":
+                kept.append(child)
+        elif child.tag == "b" and child.has_class("hw-alt"):
+            heads.append(child)
+            header.children = kept + header.children[index + 1 :]
+        else:
+            break
+
+
 def parse_translation(root: Node) -> TranslationEntry:
+    if any(node.tag == "ins" for node in root.descendants()):
+        _apply_rbs_edits(root)
     heads = headword_nodes(root, "b")
     head = heads[0]
     paragraphs = [child for child in root.children if isinstance(child, Node)]
@@ -130,6 +166,9 @@ def parse_translation(root: Node) -> TranslationEntry:
     if not any(child is head for child in header.node.children):
         raise ValueError("Unsupported translation headword markup")
     homonym = homonym_after(header.node, head)
+    _collect_variants(header.node, heads, homonym)
+    if homonym is None:
+        homonym = homonym_after(header.node, head)
     grammar, translation = _rbs_header_parts(header.node, head, homonym)
     if not any(char.isalnum() for char in translation.text()):
         grammar.children.extend(translation.children)

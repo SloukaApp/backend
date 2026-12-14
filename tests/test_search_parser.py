@@ -126,3 +126,31 @@ def test_klyshka_labels_outside_paragraphs() -> None:
     assert block.text.startswith("хутка, скора")
     assert "(абл.); у хуткім часе" in block.text
     assert [label.text for label in block.labels] == ["разм.", "абл."]
+
+
+def test_rbs_header_variant_is_not_a_translation() -> None:
+    entry = parse_translations(load_article("rbs_variants"))[0]
+    assert entry.headwords.alternatives == ["автозаво́дской"]
+    assert not entry.grammar
+    assert entry.translations[0].parts == [Text("аўтазаво́дскі, аўтазавадскі́.")]
+
+
+def test_rbs_editorial_correction_replaces_deleted_word() -> None:
+    entry = parse_translations(load_article("rbs_correction"))[0]
+    assert entry.headwords.word == "Респу́блика Хака́сия"
+    assert not entry.grammar
+    assert entry.translations[0].parts == [Text("Рэспу́бліка Хака́сія.")]
+
+
+def test_rbs_variant_keeps_homonym_labels_and_later_text() -> None:
+    article = VerbumArticle(
+        ID="test",
+        DictionaryID="rbs10",
+        Content='<p><b class="hw">ледник</b> <i>и</i> <b class="hw-alt">ледни́к</b>'
+        '<sup>I</sup> <i>м.</i> лядоўня, <b class="hw-alt">форма</b></p>',
+    )
+    entry = parse_translations(article)[0]
+    assert entry.homonym == "I"
+    assert entry.headwords.alternatives == ["ледни́к"]
+    assert entry.grammar == [Text("м.")]
+    assert entry.translations[0].parts == [Text("лядоўня, форма")]
