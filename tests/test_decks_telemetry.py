@@ -40,7 +40,6 @@ async def test_card_creation_traces_ownership_write_and_transaction_outcome(
         stages = _children(trace, transaction)
         assert ("db.commit" in stages) == (response is created)
         assert ("db.rollback" in stages) == (response is not created)
-        assert ("decks.response" in stages) == (response is created)
         (check,) = [s for s in trace if s.name == "decks.check_ownership"]
         assert check.parent == service.context
         assert "db.SELECT" in _children(trace, check)
@@ -59,7 +58,14 @@ async def test_card_creation_traces_ownership_write_and_transaction_outcome(
     assert read.status_code == edited.status_code == 200
     for response, operation in ((deck, "create_deck"), (read, "get_card"), (edited, "update_note")):
         names = {s.name for s in _trace(spans, response)}
-        assert {f"decks.{operation}", "decks.response"} <= names
+        assert f"decks.{operation}" in names
+        assert "decks.response" not in names
+
+    read_trace = _trace(spans, read)
+    (get_card,) = [s for s in read_trace if s.name == "decks.get_card"]
+    (load_card,) = [s for s in read_trace if s.name == "decks.load_card"]
+    assert load_card.parent == get_card.context
+    assert "db.SELECT" in _children(read_trace, load_card)
 
     exported = "\n".join(s.to_json() for s in spans.get_finished_spans())
     meaning = card["meanings"][0]

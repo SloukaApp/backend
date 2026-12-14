@@ -131,7 +131,9 @@ async def get_owned(
     statement = _owned_card(user_id, deck_id, card_id).options(
         joinedload(Card.meanings).joinedload(CardMeaning.examples)
     )
-    return (await session.execute(statement)).unique().scalar_one_or_none()
+    with stage("decks.load_card"):
+        result = await session.execute(statement)
+    return result.unique().scalar_one_or_none()
 
 
 async def update_meaning(
