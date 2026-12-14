@@ -167,7 +167,7 @@ async def test_routes_and_independent_pages(dictionary_api: DictionaryAPI) -> No
         ("synonyms", ("klyshka",), common_keys | {"synonyms"}),
     )
     for route, dictionaries, keys in cases:
-        bodies = {}
+        bodies: dict[int, object] = {}
         for page in (1, 1, 999, 999):
             response = await api.get(f"/api/v1/{route}", params={"query": "  ХУТКА ", "page": page})
             assert response.status_code == 200

@@ -4,6 +4,7 @@ import httpx
 from pydantic import ValidationError
 
 from src.core.config import VerbumConfig
+from src.core.telemetry import stage
 from src.modules.search.errors import SearchInvalidResponseError, SearchUnavailableError
 from src.modules.search.external import VerbumResponse
 
@@ -16,10 +17,15 @@ class VerbumClient:
     async def search(self, query: str, dictionaries: tuple[str, ...], page: int) -> VerbumResponse:
         for attempt in range(self.config.max_retries + 1):
             try:
-                response = await self.client.get(
-                    str(self.config.url),
-                    params={"q": query, "in": ",".join(dictionaries), "page": page},
-                )
+                with stage("search.verbum.attempt") as span:
+                    if span is not None:
+                        span.set_attribute("search.attempt", attempt + 1)
+                    response = await self.client.get(
+                        str(self.config.url),
+                        params={"q": query, "in": ",".join(dictionaries), "page": page},
+                    )
+                    if span is not None:
+                        span.set_attribute("http.response.status_code", response.status_code)
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 if attempt == self.config.max_retries:
                     raise SearchUnavailableError() from exc
@@ -36,5 +42,6 @@ class VerbumClient:
                         return VerbumResponse.model_validate_json(response.content)
                     except ValidationError as exc:
                         raise SearchInvalidResponseError() from exc
-            await asyncio.sleep(0.2 * (2**attempt))
+            with stage("search.verbum.backoff"):
+                await asyncio.sleep(0.2 * (2**attempt))
         raise SearchUnavailableError()
