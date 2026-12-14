@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -48,17 +48,30 @@ def finish_server_span(span: Span | None, method: str, route: str, status: int) 
         span.set_status(StatusCode.ERROR)
 
 
+def current_tracer() -> Tracer | None:
+    return _tracer.get()
+
+
 @contextmanager
-def stage(name: str) -> Iterator[None]:
+def stage(
+    name: str, *, rejection: Callable[[Exception], str | None] | None = None
+) -> Iterator[Span | None]:
+    """Only static names and bounded rejection codes may be exported."""
     tracer = _tracer.get()
     if tracer is None:
-        yield
+        yield None
         return
     with tracer.start_as_current_span(
         name, record_exception=False, set_status_on_exception=False
     ) as span:
         try:
-            yield
-        except Exception:
-            span.set_status(StatusCode.ERROR)
+            yield span
+        except Exception as exc:
+            reason = rejection(exc) if rejection else None
+            if reason is None:
+                span.set_status(StatusCode.ERROR)
+            else:
+                # Warning is a Logfire level, not an OpenTelemetry error status.
+                span.set_attribute("logfire.level_num", 13)
+                span.set_attribute("reason", reason)
             raise

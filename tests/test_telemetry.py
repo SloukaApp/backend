@@ -1,6 +1,6 @@
 import asyncio
 import secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Protocol, cast
 from unittest.mock import AsyncMock
@@ -19,7 +19,6 @@ from opentelemetry.sdk.metrics.export import (
     Sum,
 )
 from opentelemetry.sdk.trace import ReadableSpan
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 from pydantic import SecretStr, ValidationError
@@ -33,6 +32,7 @@ from src.core.request_context import current_request_id
 from src.core.telemetry import stage
 from src.modules.auth.dependencies import get_auth_service
 from src.modules.auth.errors import InvalidAccessError
+from tests.telemetry_support import local_export
 
 EXTERNAL = "a" * 32
 IP = "192.0.2.47"
@@ -56,16 +56,6 @@ def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     )
     monkeypatch.setattr(main, "get_settings", lambda: config)
     return config
-
-
-@pytest.fixture
-def spans() -> InMemorySpanExporter:
-    return InMemorySpanExporter()
-
-
-@pytest.fixture
-def reader() -> InMemoryMetricReader:
-    return InMemoryMetricReader()
 
 
 def exported_metrics(data: MetricsData) -> dict[str, Metric]:
@@ -112,24 +102,6 @@ def assert_http_metrics(
         assert counter.value == duration.count == count
     (active,) = counter_data(metrics["http.server.active_requests"]).data_points
     assert active.value == 0
-
-
-def local_export[**P](
-    configure: Callable[P, logfire.Logfire],
-    spans: InMemorySpanExporter,
-    reader: InMemoryMetricReader,
-) -> Callable[P, logfire.Logfire]:
-    # Keep the SDK configuration and lifespan, redirect only the exporters.
-    def configure_local(*args: P.args, **kwargs: P.kwargs) -> logfire.Logfire:
-        _ = kwargs.pop("token", None)
-        kwargs.update(
-            send_to_logfire=False,
-            additional_span_processors=[SimpleSpanProcessor(spans)],
-            metrics=logfire.MetricsOptions(additional_readers=[reader]),
-        )
-        return configure(*args, **kwargs)
-
-    return configure_local
 
 
 @pytest.fixture

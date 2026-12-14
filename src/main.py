@@ -17,6 +17,7 @@ from src.core.middleware.request_id import REQUEST_ID_HEADER, RequestIdMiddlewar
 from src.core.middleware.telemetry import TelemetryMiddleware
 from src.core.redis import build_redis
 from src.core.telemetry import telemetry
+from src.core.telemetry.sql import trace_sql
 from src.modules.auth import http_errors as auth_http
 from src.modules.auth.router import router as auth_router
 from src.modules.decks import http_errors as decks_http
@@ -43,6 +44,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.telemetry = await cleanup.enter_async_context(telemetry(settings))
         engine = build_engine(settings.db)
         _ = cleanup.push_async_callback(engine.dispose)
+        if app.state.telemetry is not None:
+            trace_sql(engine)
         redis = build_redis(settings.redis)
         _ = cleanup.push_async_callback(redis.aclose)
 
