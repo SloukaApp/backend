@@ -70,7 +70,7 @@ async def accept_answer(
     service: PracticeServiceDep,
     uow: UoWDep,
 ) -> ReviewResponse:
-    async with uow:
-        with stage("practice.answer"):
+    with stage("practice.answer"):
+        async with uow:
             result = await service.answer(user.id, session_id, AnswerInput(**data.model_dump()))
-        return ReviewResponse(**result.model_dump())
+            return ReviewResponse(**result.model_dump())

@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -19,7 +19,7 @@ class RequestIdGenerator(RandomIdGenerator):
 
 
 @contextmanager
-def server_span(tracer: Tracer | None, method: str) -> Iterator[Span | None]:
+def server_span(tracer: Tracer | None, method: str) -> Generator[Span | None]:
     if tracer is None:
         yield None
         return
@@ -55,7 +55,7 @@ def current_tracer() -> Tracer | None:
 @contextmanager
 def stage(
     name: str, *, rejection: Callable[[Exception], str | None] | None = None
-) -> Iterator[Span | None]:
+) -> Generator[Span | None]:
     """Only static names and bounded rejection codes may be exported."""
     tracer = _tracer.get()
     if tracer is None:

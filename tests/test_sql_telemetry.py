@@ -1,10 +1,11 @@
 import asyncio
 
 import pytest
+from fastapi import FastAPI
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind, StatusCode
+from sqlalchemy import text
 
-from src.core.config import Settings
 from tests.decks_support import DecksAPI
 
 
@@ -58,15 +59,7 @@ async def test_concurrent_sql_spans_follow_request_and_close_on_conflict(
         assert marker not in exported
 
 
-@pytest.fixture(params=["disabled", "unsampled"])
-def without_sql_traces(request: pytest.FixtureRequest, traced_settings: Settings) -> None:
-    if request.param == "disabled":
-        traced_settings.logfire.enabled = False
-    else:
-        traced_settings.logfire.sample_ratio = 0
-
-
-@pytest.mark.usefixtures("without_sql_traces")
+@pytest.mark.parametrize("trace_mode", ["disabled", "unsampled"])
 async def test_sql_respects_request_sampling_and_disabled_telemetry(
     traced_decks_api: DecksAPI, spans: InMemorySpanExporter
 ) -> None:
@@ -74,3 +67,33 @@ async def test_sql_respects_request_sampling_and_disabled_telemetry(
     response = await api.client.post("decks/", headers=api.owner, json={"name": "test"})
     assert response.status_code == 201
     assert not spans.get_finished_spans()
+
+
+async def test_update_delete_and_opaque_sql(
+    telemetry_app: FastAPI, traced_decks_api: DecksAPI, spans: InMemorySpanExporter
+) -> None:
+    api = traced_decks_api
+
+    @telemetry_app.get("/api/v1/test-opaque-sql")
+    async def opaque_sql() -> None:
+        async with api.sessions() as session:
+            await session.execute(text("SELECT 'PRIVATE_RAW_SQL'"))
+
+    created = await api.client.post("decks/", headers=api.owner, json={"name": "original"})
+    assert created.status_code == 201
+    path = f"decks/{created.json()['id']}"
+    updated = await api.client.patch(path, headers=api.owner, json={"name": "renamed"})
+    deleted = await api.client.delete(path, headers=api.owner)
+    raw = await api.client.get("test-opaque-sql")
+    assert (updated.status_code, deleted.status_code, raw.status_code) == (200, 204, 200)
+    for response, operation in ((updated, "UPDATE"), (deleted, "DELETE"), (raw, "OTHER")):
+        trace_id = int(response.headers["X-Request-ID"], 16)
+        (sql,) = [
+            s
+            for s in spans.get_finished_spans()
+            if s.context and s.context.trace_id == trace_id and s.name == f"db.{operation}"
+        ]
+        assert sql.kind == SpanKind.CLIENT
+        assert sql.attributes
+        assert sql.attributes["db.operation.name"] == operation
+    assert all("PRIVATE_RAW_SQL" not in s.to_json() for s in spans.get_finished_spans())

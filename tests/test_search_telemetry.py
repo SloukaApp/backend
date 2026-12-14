@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 from redis.exceptions import RedisError
 
 from src import main
@@ -93,6 +94,9 @@ async def test_dictionary_cache_and_retry_telemetry(
         assert [
             s.attributes["http.response.status_code"] for s in children[::2] if s.attributes
         ] == [503, 200]
+        assert children[0].status.status_code == StatusCode.ERROR
+        assert children[2].status.status_code == StatusCode.UNSET
+        assert verbum.status.status_code == StatusCode.UNSET
     else:
         assert [s.name for s in children] == ["search.verbum.attempt"]
 
@@ -146,3 +150,34 @@ async def test_cache_read_failure_and_early_rejection_are_not_misses(
     (duration,) = duration_data(metrics["slouka.search.duration"]).data_points
     assert duration.attributes == error.attributes
     assert duration.count == 1
+
+
+@pytest.mark.parametrize("trace_mode", ["unsampled"])
+async def test_terminal_verbum_failure_counts_full_request_without_traces(
+    telemetry_app: FastAPI,
+    telemetry_client: httpx.AsyncClient,
+    traced_settings: Settings,
+    cache: RedisDouble,
+    spans: InMemorySpanExporter,
+    reader: InMemoryMetricReader,
+) -> None:
+    upstream = VerbumDouble()
+    upstream.failure = "unavailable"
+    config = traced_settings.verbum.model_copy(update={"max_retries": 1})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream.respond)) as client:
+        telemetry_app.state.verbum_client = VerbumClient(client, config)
+        response = await telemetry_client.get("search", params={"query": "private_query"})
+    assert response.status_code == 503
+    assert len(upstream.calls) == 2
+    assert cache.writes == 0
+    assert not spans.get_finished_spans()
+    data = reader.get_metrics_data()
+    assert data
+    metrics = exported_metrics(data)
+    (call,) = duration_data(metrics["slouka.search.verbum.duration"]).data_points
+    (search,) = duration_data(metrics["slouka.search.duration"]).data_points
+    (http,) = duration_data(metrics["http.server.request.duration"]).data_points
+    assert search.attributes == {"operation": "search", "outcome": "miss"}
+    assert call.count == search.count == http.count == 1
+    assert call.sum >= 0.19
+    assert call.sum <= search.sum == http.sum

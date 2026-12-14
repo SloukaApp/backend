@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
@@ -114,7 +114,7 @@ def dictionary_settings() -> Settings:
 @asynccontextmanager
 async def _dictionary_api(
     monkeypatch: pytest.MonkeyPatch, settings: Settings, redis: Redis | RedisDouble
-) -> AsyncIterator[tuple[httpx.AsyncClient, VerbumDouble, UserState]]:
+) -> AsyncGenerator[tuple[httpx.AsyncClient, VerbumDouble, UserState]]:
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     app = main.create_app()
     account = UserState(

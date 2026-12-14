@@ -1,6 +1,7 @@
 import asyncio
 
 import httpx
+from opentelemetry.trace import StatusCode
 from pydantic import ValidationError
 
 from src.core.config import VerbumConfig
@@ -26,6 +27,8 @@ class VerbumClient:
                     )
                     if span is not None:
                         span.set_attribute("http.response.status_code", response.status_code)
+                        if response.is_error or response.is_redirect:
+                            span.set_status(StatusCode.ERROR)
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 if attempt == self.config.max_retries:
                     raise SearchUnavailableError() from exc

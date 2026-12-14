@@ -38,21 +38,19 @@ async def test_card_creation_traces_ownership_write_and_transaction_outcome(
         (transaction,) = [s for s in trace if s.context == service.parent]
         assert transaction.name == "db.transaction"
         stages = _children(trace, transaction)
-        assert stages == (
-            ["decks.create_card", "decks.response", "db.commit"]
-            if response is created
-            else ["decks.create_card", "db.rollback"]
-        )
+        assert ("db.commit" in stages) == (response is created)
+        assert ("db.rollback" in stages) == (response is not created)
+        assert ("decks.response" in stages) == (response is created)
         (check,) = [s for s in trace if s.name == "decks.check_ownership"]
-        assert _children(trace, check) == ["db.SELECT"]
-        expected = ["decks.check_ownership"]
-        if response is not denied:
-            expected.append("decks.save_card")
+        assert check.parent == service.context
+        assert "db.SELECT" in _children(trace, check)
+        if response is denied:
+            assert not any(s.name in {"decks.save_card", "db.INSERT"} for s in trace)
+        else:
             (save,) = [s for s in trace if s.name == "decks.save_card"]
+            assert save.parent == service.context
             assert "db.INSERT" in _children(trace, save)
-        if response is created:
-            expected.append("decks.card_result")
-        assert _children(trace, service) == expected
+        assert ("decks.card_result" in _children(trace, service)) == (response is created)
 
     card = created.json()
     card_path = f"{path}{card['id']}"

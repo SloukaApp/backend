@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from os import getenv
 from secrets import token_urlsafe
@@ -82,7 +83,13 @@ def decks_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
 
 
 @pytest.fixture
+def trace_mode() -> str:
+    return "sampled"
+
+
+@pytest.fixture
 def traced_settings(
+    trace_mode: str,
     decks_settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
     spans: InMemorySpanExporter,
@@ -92,14 +99,18 @@ def traced_settings(
     for signal in ("TRACES", "METRICS", "LOGS"):
         monkeypatch.setenv(f"OTEL_{signal}_EXPORTER", "none")
     monkeypatch.setattr(logfire, "configure", local_export(logfire.configure, spans, reader))
-    decks_settings.logfire = LogfireConfig(enabled=True, token=SecretStr(token_urlsafe(32)))
+    decks_settings.logfire = LogfireConfig(
+        enabled=trace_mode != "disabled",
+        sample_ratio=0 if trace_mode == "unsampled" else 1,
+        token=SecretStr(token_urlsafe(32)),
+    )
     return decks_settings
 
 
-@pytest.fixture
-async def decks_app(
+@asynccontextmanager
+async def _app(
     decks_settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[FastAPI]:
+) -> AsyncGenerator[FastAPI]:
     app = main.create_app()
     app.dependency_overrides[get_settings] = lambda: decks_settings
     async with app.router.lifespan_context(app):
@@ -108,33 +119,48 @@ async def decks_app(
 
 
 @pytest.fixture
-def telemetry_app(traced_settings: Settings, decks_app: FastAPI) -> FastAPI:
-    return decks_app
+async def telemetry_app(
+    traced_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[FastAPI]:
+    async with _app(traced_settings, monkeypatch) as app:
+        yield app
+
+
+def _client(decks_app: FastAPI) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=decks_app, raise_app_exceptions=False)
+    return httpx.AsyncClient(transport=transport, base_url="http://testserver/api/v1/")
 
 
 @pytest.fixture
-async def decks_client(decks_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=decks_app, raise_app_exceptions=False)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver/api/v1/"
-    ) as client:
+async def telemetry_client(telemetry_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    async with _client(telemetry_app) as client:
         yield client
 
 
 @pytest.fixture
-def telemetry_client(telemetry_app: FastAPI, decks_client: httpx.AsyncClient) -> httpx.AsyncClient:
-    return decks_client
-
-
-@pytest.fixture
-def traced_decks_api(telemetry_app: FastAPI, decks_api: DecksAPI) -> DecksAPI:
-    return decks_api
+async def traced_decks_api(
+    telemetry_app: FastAPI, telemetry_client: httpx.AsyncClient, traced_settings: Settings
+) -> AsyncIterator[DecksAPI]:
+    async with _api(telemetry_app, telemetry_client, traced_settings) as api:
+        yield api
 
 
 @pytest.fixture
 async def decks_api(
-    decks_app: FastAPI, decks_client: httpx.AsyncClient, decks_settings: Settings
+    decks_settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[DecksAPI]:
+    async with (
+        _app(decks_settings, monkeypatch) as app,
+        _client(app) as client,
+        _api(app, client, decks_settings) as api,
+    ):
+        yield api
+
+
+@asynccontextmanager
+async def _api(
+    decks_app: FastAPI, decks_client: httpx.AsyncClient, decks_settings: Settings
+) -> AsyncGenerator[DecksAPI]:
     jwt_secret = decks_settings.auth.jwt_secret.get_secret_value()
 
     def headers(user_id: UUID) -> AuthHeaders:

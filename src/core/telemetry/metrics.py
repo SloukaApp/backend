@@ -1,11 +1,11 @@
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 import logfire
-from opentelemetry.trace import Span, get_current_span
+from opentelemetry.trace import Span
 
 if TYPE_CHECKING:
     from src.core.rate_limit import BudgetName
@@ -51,8 +51,10 @@ class RequestMetrics:
             self.metrics.search_duration.record(
                 seconds, {"operation": operation, "outcome": outcome}
             )
-        # Only count accepted events after the surrounding transaction committed.
+        # Publish the decision only when transaction completion preserves the HTTP outcome.
         if self.answer is not None and status == (409 if self.answer == "conflict" else 200):
+            if self.span is not None:
+                self.span.set_attribute("practice.outcome", self.answer)
             self.metrics.answer_duration.record(seconds, {"outcome": self.answer})
 
 
@@ -70,14 +72,14 @@ def record_verbum(operation: DictionaryOperation, seconds: float) -> None:
         request.metrics.verbum_duration.record(seconds, {"operation": operation})
 
 
-def record_answer(outcome: AnswerOutcome) -> None:
+def note_answer_decision(outcome: AnswerOutcome) -> None:
+    """Keep the service decision provisional until the HTTP response is known."""
     if (request := _current.get()) is not None:
         request.answer = outcome
-        get_current_span().set_attribute("practice.outcome", outcome)
 
 
 @contextmanager
-def active_request(metrics: Metrics | None, span: Span | None) -> Iterator[RequestMetrics | None]:
+def active_request(metrics: Metrics | None, span: Span | None) -> Generator[RequestMetrics | None]:
     if metrics is None:
         yield None
         return

@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from src.core.telemetry import stage
-from src.core.telemetry.metrics import record_answer
+from src.core.telemetry.metrics import note_answer_decision
 from src.core.uow import UnitOfWork
 from src.modules.decks.dto import CardProgress
 from src.modules.decks.service import DecksService
@@ -80,10 +80,10 @@ class PracticeService:
                 review.session_card_id,
                 review.grade,
             ):
-                record_answer("conflict")
+                note_answer_decision("conflict")
                 raise ReviewConflictError
             result = ReviewResult.model_validate(review, from_attributes=True)
-            record_answer("replay")
+            note_answer_decision("replay")
             return result
         with stage("practice.lock_session"):
             session = await repository.owned_session(db, user_id, session_id, write=True)
@@ -94,7 +94,7 @@ class PracticeService:
         with stage("practice.lock_card"):
             progress = await self.decks.lock_card_progress(user_id, session.deck_id, target.card_id)
         if target.already_answered:
-            record_answer("conflict")
+            note_answer_decision("conflict")
             raise ReviewConflictError
         at = datetime.now(UTC)
         with stage("practice.calculate_sm2"):
@@ -107,5 +107,5 @@ class PracticeService:
         if target.last_pending:
             with stage("practice.finish_session"):
                 await repository.finish(db, session, FinishReason.COMPLETED, at)
-        record_answer("accepted")
+        note_answer_decision("accepted")
         return result
