@@ -30,14 +30,17 @@ class TelemetryMiddleware:
                 status = message["status"]
             await send(message)
 
-        with server_span(telemetry.tracer if telemetry else None, method) as span:
+        with (
+            server_span(telemetry.tracer if telemetry else None, method) as span,
+            active_request(metrics, span) as request,
+        ):
             try:
-                with active_request(metrics, span):
-                    await self.app(scope, receive, respond)
+                await self.app(scope, receive, respond)
             finally:
                 elapsed = perf_counter() - start
                 route = resolve_route_template(scope, status)
-                if metrics is not None:
-                    metrics.record_response(method, route, status, elapsed)
+                if request is not None:
+                    request.finish(status, elapsed)
+                    request.metrics.record_response(method, route, status, elapsed)
                 finish_server_span(span, method, route, status)
                 log_request_completed(method, route, status, elapsed)
