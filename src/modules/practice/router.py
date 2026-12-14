@@ -4,6 +4,7 @@ from fastapi import APIRouter, Response, status
 
 from src.core.dependencies import UoWDep
 from src.core.http_errors import error_responses
+from src.core.telemetry import stage
 from src.modules.auth.dependencies import ConfirmedUserDep
 from src.modules.practice.dependencies import PracticeServiceDep
 from src.modules.practice.dto import AnswerInput
@@ -70,5 +71,6 @@ async def accept_answer(
     uow: UoWDep,
 ) -> ReviewResponse:
     async with uow:
-        result = await service.answer(user.id, session_id, AnswerInput(**data.model_dump()))
+        with stage("practice.answer"):
+            result = await service.answer(user.id, session_id, AnswerInput(**data.model_dump()))
         return ReviewResponse(**result.model_dump())

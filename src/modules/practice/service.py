@@ -1,6 +1,8 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
+from src.core.telemetry import stage
+from src.core.telemetry.metrics import record_answer
 from src.core.uow import UnitOfWork
 from src.modules.decks.dto import CardProgress
 from src.modules.decks.service import DecksService
@@ -69,7 +71,8 @@ class PracticeService:
         Raises PracticeNotFoundError, CardContentNotFoundError or ReviewConflictError.
         """
         db = self.uow.session
-        prior = await repository.prior_event(db, user_id, data.event_id)
+        with stage("practice.check_event"):
+            prior = await repository.prior_event(db, user_id, data.event_id)
         if prior is not None:
             review, original_session = prior
             if (session_id, data.session_card_id, data.grade) != (
@@ -77,20 +80,32 @@ class PracticeService:
                 review.session_card_id,
                 review.grade,
             ):
+                record_answer("conflict")
                 raise ReviewConflictError
-            return ReviewResult.model_validate(review, from_attributes=True)
-        session = await repository.owned_session(db, user_id, session_id, write=True)
+            result = ReviewResult.model_validate(review, from_attributes=True)
+            record_answer("replay")
+            return result
+        with stage("practice.lock_session"):
+            session = await repository.owned_session(db, user_id, session_id, write=True)
         if session.deck_id is None:
             raise PracticeNotFoundError
-        target = await repository.answer_target(db, session_id, data.session_card_id)
-        progress = await self.decks.lock_card_progress(user_id, session.deck_id, target.card_id)
+        with stage("practice.answer_target"):
+            target = await repository.answer_target(db, session_id, data.session_card_id)
+        with stage("practice.lock_card"):
+            progress = await self.decks.lock_card_progress(user_id, session.deck_id, target.card_id)
         if target.already_answered:
+            record_answer("conflict")
             raise ReviewConflictError
         at = datetime.now(UTC)
-        state = calculate_sm2(LearningState(**progress.model_dump()), data.grade, at)
-        updated = CardProgress.model_validate(state, from_attributes=True)
-        await self.decks.apply_card_progress(user_id, session.deck_id, target.card_id, updated)
-        result = await repository.save_review(db, user_id, data, at, updated)
+        with stage("practice.calculate_sm2"):
+            state = calculate_sm2(LearningState(**progress.model_dump()), data.grade, at)
+            updated = CardProgress.model_validate(state, from_attributes=True)
+        with stage("practice.apply_progress"):
+            await self.decks.apply_card_progress(user_id, session.deck_id, target.card_id, updated)
+        with stage("practice.save_review"):
+            result = await repository.save_review(db, user_id, data, at, updated)
         if target.last_pending:
-            await repository.finish(db, session, FinishReason.COMPLETED, at)
+            with stage("practice.finish_session"):
+                await repository.finish(db, session, FinishReason.COMPLETED, at)
+        record_answer("accepted")
         return result
