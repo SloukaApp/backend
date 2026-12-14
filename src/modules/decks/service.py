@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from src.core.schemas import Page
+from src.core.telemetry import stage
 from src.core.uow import UnitOfWork
 from src.modules.decks import card_repository, repository
 from src.modules.decks.dto import (
@@ -34,49 +35,56 @@ class DecksService:
 
     async def list_decks(self, user_id: UUID, limit: int, offset: int) -> DeckListResult:
         """List the caller's decks with card counts."""
-        items, total = await repository.list_owned(self.uow.session, user_id, limit, offset)
-        return DeckListResult(items=items, total=total, limit=limit, offset=offset)
+        with stage("decks.list_decks"):
+            items, total = await repository.list_owned(self.uow.session, user_id, limit, offset)
+            return DeckListResult(items=items, total=total, limit=limit, offset=offset)
 
     async def create_deck(self, user_id: UUID, data: CreateDeckInput) -> DeckResult:
         """Create a private deck.
 
         Raises DeckNameConflictError, DeckOwnerNotFoundError, or InvalidDeckNameError.
         """
-        deck = await repository.insert(self.uow.session, user_id, data.name)
-        return self._deck_result(deck)
+        with stage("decks.create_deck"):
+            deck = await repository.insert(self.uow.session, user_id, data.name)
+            return self._deck_result(deck)
 
     async def update_deck(self, user_id: UUID, deck_id: UUID, data: UpdateDeckInput) -> DeckResult:
         """Update the supplied fields on an owned deck.
 
         Raises DeckNotFoundError, DeckNameConflictError, or InvalidDeckNameError.
         """
-        deck = await repository.update_owned(self.uow.session, user_id, deck_id, data)
-        if deck is None:
-            raise DeckNotFoundError
-        return self._deck_result(deck)
+        with stage("decks.update_deck"):
+            deck = await repository.update_owned(self.uow.session, user_id, deck_id, data)
+            if deck is None:
+                raise DeckNotFoundError
+            return self._deck_result(deck)
 
     async def get_shared_deck(self, deck_id: UUID) -> SharedDeckResult:
         """Read the link preview. Raises DeckNotFoundError when sharing is closed."""
-        deck = await repository.get_shared(self.uow.session, deck_id)
-        if deck is None:
-            raise DeckNotFoundError
-        return deck
+        with stage("decks.get_shared_deck"):
+            deck = await repository.get_shared(self.uow.session, deck_id)
+            if deck is None:
+                raise DeckNotFoundError
+            return deck
 
     async def list_shared_cards(
         self, deck_id: UUID, limit: int, offset: int
     ) -> Page[SharedCardItemResult]:
         """Read a page of shared words. Raises DeckNotFoundError."""
-        page = await card_repository.list_shared(self.uow.session, deck_id, limit, offset)
-        if page is None:
-            raise DeckNotFoundError
-        return page
+        with stage("decks.list_shared_cards"):
+            page = await card_repository.list_shared(self.uow.session, deck_id, limit, offset)
+            if page is None:
+                raise DeckNotFoundError
+            return page
 
     async def get_shared_card(self, deck_id: UUID, card_id: UUID) -> SharedCardResult:
         """Read learning content. Raises DeckNotFoundError or CardContentNotFoundError."""
-        card = await card_repository.get_shared_content(self.uow.session, deck_id, card_id)
-        if card is None:
-            raise CardContentNotFoundError
-        return SharedCardResult.model_validate(card, from_attributes=True)
+        with stage("decks.get_shared_card"):
+            card = await card_repository.get_shared_content(self.uow.session, deck_id, card_id)
+            if card is None:
+                raise CardContentNotFoundError
+            with stage("decks.card_result"):
+                return SharedCardResult.model_validate(card, from_attributes=True)
 
     async def clone_shared_deck(
         self, user_id: UUID, deck_id: UUID, data: CreateDeckInput
@@ -86,17 +94,22 @@ class DecksService:
         Raises DeckNotFoundError, DeckNameConflictError, DeckOwnerNotFoundError,
         or InvalidDeckNameError.
         """
-        source = await repository.lock_shared_source(self.uow.session, deck_id)
-        if source is None:
-            raise DeckNotFoundError
-        target = await repository.insert(self.uow.session, user_id, data.name)
-        await card_repository.copy_content(self.uow.session, source.id, target.id)
-        return self._deck_result(target)
+        with stage("decks.clone_shared_deck"):
+            with stage("decks.lock_shared_source"):
+                source = await repository.lock_shared_source(self.uow.session, deck_id)
+            if source is None:
+                raise DeckNotFoundError
+            with stage("decks.create_deck"):
+                target = await repository.insert(self.uow.session, user_id, data.name)
+            with stage("decks.copy_content"):
+                await card_repository.copy_content(self.uow.session, source.id, target.id)
+            return self._deck_result(target)
 
     async def delete_deck(self, user_id: UUID, deck_id: UUID) -> None:
         """Remove an owned deck and its cards. Raises DeckNotFoundError."""
-        if not await repository.delete_owned(self.uow.session, user_id, deck_id):
-            raise DeckNotFoundError
+        with stage("decks.delete_deck"):
+            if not await repository.delete_owned(self.uow.session, user_id, deck_id):
+                raise DeckNotFoundError
 
     @staticmethod
     def _deck_result(deck: Deck) -> DeckResult:
@@ -107,27 +120,34 @@ class DecksService:
 
         Raises DeckNotFoundError, CardWordConflictError, or InvalidCardContentError.
         """
-        card = await card_repository.insert_owned(self.uow.session, user_id, deck_id, data)
-        if card is None:
-            raise DeckNotFoundError
-        return CardResult.model_validate(card, from_attributes=True)
+        with stage("decks.create_card"):
+            card = await card_repository.insert_owned(self.uow.session, user_id, deck_id, data)
+            if card is None:
+                raise DeckNotFoundError
+            with stage("decks.card_result"):
+                return CardResult.model_validate(card, from_attributes=True)
 
     async def list_cards(
         self, user_id: UUID, deck_id: UUID, limit: int, offset: int
     ) -> Page[CardListItem]:
         """List cards in an owned deck. Raises DeckNotFoundError."""
-        page = await card_repository.list_owned(self.uow.session, user_id, deck_id, limit, offset)
-        if page is None:
-            raise DeckNotFoundError
-        items, total = page
-        return Page[CardListItem](items=items, total=total, limit=limit, offset=offset)
+        with stage("decks.list_cards"):
+            page = await card_repository.list_owned(
+                self.uow.session, user_id, deck_id, limit, offset
+            )
+            if page is None:
+                raise DeckNotFoundError
+            items, total = page
+            return Page[CardListItem](items=items, total=total, limit=limit, offset=offset)
 
     async def get_card(self, user_id: UUID, deck_id: UUID, card_id: UUID) -> CardResult:
         """Read the owned card and its content. Raises CardContentNotFoundError."""
-        card = await card_repository.get_owned(self.uow.session, user_id, deck_id, card_id)
-        if card is None:
-            raise CardContentNotFoundError
-        return CardResult.model_validate(card, from_attributes=True)
+        with stage("decks.get_card"):
+            card = await card_repository.get_owned(self.uow.session, user_id, deck_id, card_id)
+            if card is None:
+                raise CardContentNotFoundError
+            with stage("decks.card_result"):
+                return CardResult.model_validate(card, from_attributes=True)
 
     async def update_meaning(
         self,
@@ -138,12 +158,13 @@ class DecksService:
         data: UpdateMeaningInput,
     ) -> MeaningResult:
         """Change one definition. Raises CardContentNotFoundError or InvalidCardContentError."""
-        meaning = await card_repository.update_meaning(
-            self.uow.session, user_id, deck_id, card_id, meaning_id, data.definition
-        )
-        if meaning is None:
-            raise CardContentNotFoundError
-        return MeaningResult.model_validate(meaning, from_attributes=True)
+        with stage("decks.update_meaning"):
+            meaning = await card_repository.update_meaning(
+                self.uow.session, user_id, deck_id, card_id, meaning_id, data.definition
+            )
+            if meaning is None:
+                raise CardContentNotFoundError
+            return MeaningResult.model_validate(meaning, from_attributes=True)
 
     async def update_example(
         self,
@@ -155,12 +176,13 @@ class DecksService:
         data: UpdateExampleInput,
     ) -> ExampleResult:
         """Change one example. Raises CardContentNotFoundError or InvalidCardContentError."""
-        example = await card_repository.update_example(
-            self.uow.session, user_id, deck_id, card_id, meaning_id, example_id, data.text
-        )
-        if example is None:
-            raise CardContentNotFoundError
-        return ExampleResult.model_validate(example, from_attributes=True)
+        with stage("decks.update_example"):
+            example = await card_repository.update_example(
+                self.uow.session, user_id, deck_id, card_id, meaning_id, example_id, data.text
+            )
+            if example is None:
+                raise CardContentNotFoundError
+            return ExampleResult.model_validate(example, from_attributes=True)
 
     async def delete_example(
         self,
@@ -171,26 +193,29 @@ class DecksService:
         example_id: UUID,
     ) -> None:
         """Delete one example. Raises CardContentNotFoundError."""
-        if not await card_repository.delete_example(
-            self.uow.session, user_id, deck_id, card_id, meaning_id, example_id
-        ):
-            raise CardContentNotFoundError
+        with stage("decks.delete_example"):
+            if not await card_repository.delete_example(
+                self.uow.session, user_id, deck_id, card_id, meaning_id, example_id
+            ):
+                raise CardContentNotFoundError
 
     async def update_note(
         self, user_id: UUID, deck_id: UUID, card_id: UUID, data: UpdateNoteInput
     ) -> CardNoteResult:
         """Replace or clear a private note. Raises CardContentNotFoundError."""
-        card = await card_repository.update_note(
-            self.uow.session, user_id, deck_id, card_id, data.note
-        )
-        if card is None:
-            raise CardContentNotFoundError
-        return CardNoteResult(note=card.note)
+        with stage("decks.update_note"):
+            card = await card_repository.update_note(
+                self.uow.session, user_id, deck_id, card_id, data.note
+            )
+            if card is None:
+                raise CardContentNotFoundError
+            return CardNoteResult(note=card.note)
 
     async def delete_card(self, user_id: UUID, deck_id: UUID, card_id: UUID) -> None:
         """Remove a card and its owned content. Raises CardContentNotFoundError."""
-        if not await card_repository.delete_owned(self.uow.session, user_id, deck_id, card_id):
-            raise CardContentNotFoundError
+        with stage("decks.delete_card"):
+            if not await card_repository.delete_owned(self.uow.session, user_id, deck_id, card_id):
+                raise CardContentNotFoundError
 
     async def select_review_cards(
         self, user_id: UUID, deck_id: UUID, at: datetime, limit: int, new_limit: int

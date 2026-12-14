@@ -8,6 +8,7 @@ from sqlalchemy.orm import joinedload, load_only, selectinload
 
 from src.core.db import constraint_details
 from src.core.schemas import Page
+from src.core.telemetry import stage
 from src.modules.decks.domain import DeckVisibility
 from src.modules.decks.dto import (
     CardListItem,
@@ -46,32 +47,34 @@ async def _flush_content(session: AsyncSession) -> None:
 async def insert_owned(
     session: AsyncSession, user_id: UUID, deck_id: UUID, data: CreateCardInput
 ) -> Card | None:
-    owned_deck = await session.scalar(
-        select(Deck.id)
-        .where(Deck.id == deck_id, Deck.user_id == user_id)
-        .with_for_update(read=True, key_share=True)
-    )
+    with stage("decks.check_ownership"):
+        owned_deck = await session.scalar(
+            select(Deck.id)
+            .where(Deck.id == deck_id, Deck.user_id == user_id)
+            .with_for_update(read=True, key_share=True)
+        )
     if owned_deck is None:
         return None
 
-    card = Card(
-        deck_id=owned_deck,
-        word=data.word,
-        meanings=[
-            CardMeaning(
-                position=position,
-                definition=meaning.definition,
-                dictionary_name=meaning.dictionary_name,
-                examples=[
-                    MeaningExample(position=example_position, text=example)
-                    for example_position, example in enumerate(meaning.examples)
-                ],
-            )
-            for position, meaning in enumerate(data.meanings)
-        ],
-    )
-    session.add(card)
-    await _flush_content(session)
+    with stage("decks.save_card"):
+        card = Card(
+            deck_id=owned_deck,
+            word=data.word,
+            meanings=[
+                CardMeaning(
+                    position=position,
+                    definition=meaning.definition,
+                    dictionary_name=meaning.dictionary_name,
+                    examples=[
+                        MeaningExample(position=example_position, text=example)
+                        for example_position, example in enumerate(meaning.examples)
+                    ],
+                )
+                for position, meaning in enumerate(data.meanings)
+            ],
+        )
+        session.add(card)
+        await _flush_content(session)
     return card
 
 

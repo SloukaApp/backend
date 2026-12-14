@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query, status
 from src.core.dependencies import UoWDep
 from src.core.http_errors import error_responses
 from src.core.schemas import Page, PaginationParams
+from src.core.telemetry import stage
 from src.modules.auth.dependencies import ConfirmedUserDep
 from src.modules.decks.dependencies import DecksServiceDep
 from src.modules.decks.dto import (
@@ -51,7 +52,8 @@ async def create_card(
         result = await service.create_card(
             user.id, deck_id, CreateCardInput.model_validate(data.model_dump())
         )
-        return CardResponse.model_validate(result.model_dump())
+        with stage("decks.response"):
+            return CardResponse.model_validate(result.model_dump())
 
 
 @router.get("/", summary="List cards in an owned deck")
@@ -64,7 +66,8 @@ async def list_cards(
 ) -> Page[CardListItemResponse]:
     async with uow:
         result = await service.list_cards(user.id, deck_id, pagination.limit, pagination.offset)
-        return Page[CardListItemResponse].model_validate(result.model_dump())
+        with stage("decks.response"):
+            return Page[CardListItemResponse].model_validate(result.model_dump())
 
 
 @router.get("/{card_id}", summary="Read a card")
@@ -73,7 +76,8 @@ async def get_card(
 ) -> CardResponse:
     async with uow:
         result = await service.get_card(user.id, deck_id, card_id)
-        return CardResponse.model_validate(result.model_dump())
+        with stage("decks.response"):
+            return CardResponse.model_validate(result.model_dump())
 
 
 @router.patch("/{card_id}/meanings/{meaning_id}", summary="Edit a card definition")
@@ -90,7 +94,8 @@ async def update_meaning(
         result = await service.update_meaning(
             user.id, deck_id, card_id, meaning_id, UpdateMeaningInput(definition=data.definition)
         )
-        return MeaningResponse.model_validate(result.model_dump())
+        with stage("decks.response"):
+            return MeaningResponse.model_validate(result.model_dump())
 
 
 @router.patch("/{card_id}/meanings/{meaning_id}/examples/{example_id}", summary="Edit an example")
@@ -108,7 +113,8 @@ async def update_example(
         result = await service.update_example(
             user.id, deck_id, card_id, meaning_id, example_id, UpdateExampleInput(text=data.text)
         )
-        return ExampleResponse(id=result.id, text=result.text)
+        with stage("decks.response"):
+            return ExampleResponse(id=result.id, text=result.text)
 
 
 @router.delete(
@@ -142,7 +148,8 @@ async def update_note(
         result = await service.update_note(
             user.id, deck_id, card_id, UpdateNoteInput(note=data.note)
         )
-        return CardNoteResponse(note=result.note)
+        with stage("decks.response"):
+            return CardNoteResponse(note=result.note)
 
 
 @router.delete("/{card_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a card")
