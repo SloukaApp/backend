@@ -484,6 +484,7 @@ async def test_numbered_synonym_groups_under_an_unmarked_head_keep_distinct_stre
     head = await _word(session, release, "галіна", source="klyshka")
     branch = await _word(session, release, "галі́на")
     field = await _word(session, release, "галіна́")
+    name = await _word(session, release, "Галі́на")
     session.add(_variant(release, branch, "галіна"))
     groups = [["галі́на", "сук"], ["галі́на", "лапа"], ["галіна́", "участак", "ніва"]]
     _synonym_groups(session, release, head, groups)
@@ -499,6 +500,9 @@ async def test_numbered_synonym_groups_under_an_unmarked_head_keep_distinct_stre
     assert second is not None
     assert first.synonyms == article.synonyms[:2]
     assert second.synonyms == article.synonyms[2:]
+    person = await repository.detail(session, release, name)
+    assert person is not None
+    assert person.synonyms == []
 
 
 async def test_synonyms_match_variants_per_key_and_leave_homonyms_unresolved(

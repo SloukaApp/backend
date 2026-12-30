@@ -19,7 +19,7 @@ from src.modules.dictionaries.models import (
     WordForm,
     WordVersion,
 )
-from src.modules.dictionaries.normalization import accented_key, lookup_key
+from src.modules.dictionaries.normalization import accented_key, lookup_key, synonym_key
 from src.modules.search.dto import (
     DefinitionExample,
     Reading,
@@ -303,7 +303,7 @@ async def _synonyms(
     # An unmarked variant must not cancel a known stress for the same word and key.
     stresses: dict[str, dict[UUID, set[str]]] = {}
     for key, target_id, spelling in targets:
-        marks = stresses.setdefault(key, {}).setdefault(target_id, set())
+        marks = stresses.setdefault(synonym_key(spelling), {}).setdefault(target_id, set())
         if (accented := accented_key(spelling)) != key:
             marks.add(accented)
 
@@ -311,7 +311,9 @@ async def _synonyms(
     matches: dict[tuple[UUID, int, int], bool] = {}
     for member, record in members:
         identity = member.word_id, member.record_no, member.group_no
-        readings = stresses.get(member.key, {})
+        # A capitalized source label may be a common noun. The reverse would
+        # incorrectly attach, for example, галі́на (branch) to the name Галі́на.
+        readings = stresses.get(synonym_key(member.spelling)) or stresses.get(member.key, {})
         candidates = _synonym_targets(member, readings)
         if word_id in readings:
             # An unknown stress allows the group even if a stronger link exists elsewhere.
