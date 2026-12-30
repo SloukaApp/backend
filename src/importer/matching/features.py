@@ -10,9 +10,13 @@ from src.modules.dictionaries.normalization import accented_key, lookup_key
 _DASHES = str.maketrans("‑‐–—", "----")
 _SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 _TOKENS = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*")
-# A single slash introduces usage notes, a double slash a subsidiary sense.
+_NUMERIC_SYMBOLS = str.maketrans("−⁄∕", "-//")
+# Keep signs and separators in the exact key, outside the learned word features.
+_NUMERIC_TOKENS = re.compile(_TOKENS.pattern + r"|(?<=\d)[.,:](?=\d)|[+±%‰°/×<>≤≥=-]")
+# A spaced slash introduces usage notes unless it separates two numbers.
+# A double slash introduces a subsidiary sense.
 # Neither can justify linking the entire definition to a different head sense.
-_SECONDARY = re.compile(r"//|\s/\s")
+_SECONDARY = re.compile(r"//|(?<!\d) / | / (?!\d)")
 _ORIGIN = re.compile(r"\s+\[(?:ад )?[а-яёіў]+\. [^][]+\]\.?$")
 _PERSON = re.compile(r"^\(1 і 2 ас\. (?:звычайна )?не ўжыв\.\)[.,;]?\s*")
 _PREFIX = re.compile(
@@ -90,12 +94,12 @@ def describe(definition: Definition) -> Gloss:
     negated = not {"не", "ні", "няма", "без"}.isdisjoint(tokens)
     # Unparsed lists of references, numerical limits, dates, etc. require
     # exact agreement. A high lexical score cannot erase one changed digit.
-    restricted = bool(
-        reference or any(c.isdigit() for c in main) or _REFERENCE.match(main) or "гл." in main
-    )
+    numeric = any(c.isnumeric() for c in main)
+    exact = _NUMERIC_TOKENS.findall(main.translate(_NUMERIC_SYMBOLS)) if numeric else tokens
+    restricted = bool(reference or numeric or _REFERENCE.match(main) or "гл." in main)
     words = tuple(word for word in tokens if len(word) > 2 and word not in _STOP)
     return Gloss(
-        " ".join(tokens),
+        " ".join(exact),
         (figurative, negated, tuple(sorted(scopes))),
         reference,
         restricted,

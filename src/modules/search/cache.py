@@ -14,7 +14,7 @@ from src.modules.search.dto import SearchInput, WordQuery
 from src.modules.search.errors import SearchCacheUnavailableError
 from src.modules.search.parser import PARSER_VERSION
 
-WORD_CACHE_VERSION = "1"
+WORD_CACHE_VERSION = "2"
 
 
 def _digest(*parts: object) -> str:

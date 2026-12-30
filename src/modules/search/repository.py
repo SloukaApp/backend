@@ -254,6 +254,15 @@ async def _senses(
     return senses
 
 
+def _synonym_targets(member: SynonymMember, stresses: dict[UUID, set[str]]) -> set[UUID]:
+    accented = accented_key(member.spelling)
+    if accented == member.key:
+        return set(stresses)
+    # Prefer explicit stress over an unmarked heading, but never guess between homonyms.
+    exact = {target for target, marks in stresses.items() if accented in marks}
+    return exact or {target for target, marks in stresses.items() if not marks}
+
+
 async def _synonyms(
     session: AsyncSession, release_id: UUID, word_id: UUID, keys: set[str]
 ) -> list[SynonymGroup]:
@@ -283,31 +292,44 @@ async def _synonyms(
     member_keys = {member.key for member, _ in members}
     targets = await session.execute(
         union(
-            select(WordVersion.key, WordVersion.word_id).where(
+            select(WordVersion.key, WordVersion.word_id, WordVersion.lemma).where(
                 WordVersion.release_id == release_id, WordVersion.key.in_(member_keys)
             ),
-            select(Spelling.key, Spelling.word_id).where(
+            select(Spelling.key, Spelling.word_id, Spelling.spelling).where(
                 Spelling.release_id == release_id, Spelling.key.in_(member_keys)
             ),
         )
     )
-    resolved: dict[str, UUID | None] = {}
-    for key, target_id in targets:
-        resolved[key] = None if key in resolved else target_id
+    # An unmarked variant must not cancel a known stress for the same word and key.
+    stresses: dict[str, dict[UUID, set[str]]] = {}
+    for key, target_id, spelling in targets:
+        marks = stresses.setdefault(key, {}).setdefault(target_id, set())
+        if (accented := accented_key(spelling)) != key:
+            marks.add(accented)
 
     result: dict[tuple[UUID, int, int], SynonymGroup] = {}
+    matches: dict[tuple[UUID, int, int], bool] = {}
     for member, record in members:
         identity = member.word_id, member.record_no, member.group_no
+        readings = stresses.get(member.key, {})
+        candidates = _synonym_targets(member, readings)
+        if word_id in readings:
+            # An unknown stress allows the group even if a stronger link exists elsewhere.
+            compatible = not readings[word_id] or word_id in candidates
+            matches[identity] = matches.get(identity, False) or compatible
         if identity not in result:
             result[identity] = SynonymGroup(
                 source=record.source, locator=record.locator, members=[]
             )
         result[identity].members.append(
             SynonymResult(
-                spelling=member.spelling, label=member.label, word_id=resolved.get(member.key)
+                spelling=member.spelling,
+                label=member.label,
+                word_id=next(iter(candidates)) if len(candidates) == 1 else None,
             )
         )
-    return list(result.values())
+    # Preserve direct groups without an explicit headword as well.
+    return [g for identity, g in result.items() if matches.get(identity, identity[0] == word_id)]
 
 
 async def detail(session: AsyncSession, release_id: UUID, word_id: UUID) -> WordDetail | None:
