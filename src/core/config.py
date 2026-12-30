@@ -184,6 +184,15 @@ class LoggingConfig(BaseModel):
         return normalized
 
 
+class DictionarySmokeSettings(BaseSettings):
+    """Read the operator's access token only from the invoking process environment."""
+
+    model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
+        env_prefix="SMOKE_", hide_input_in_errors=True
+    )
+    access_token: SecretStr = Field(min_length=1)
+
+
 class DatabaseSettings(BaseSettings):
     db: PostgresConfig
 
