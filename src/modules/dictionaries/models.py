@@ -79,7 +79,15 @@ class SourceRecord(BaseModel):
             ["release_id", "source"],
             ["dictionary_release_sources.release_id", "dictionary_release_sources.code"],
         ),
-        UniqueConstraint("release_id", "source", "locator"),
+        UniqueConstraint("release_id", "source", "locator", "word_id", name="uq_record_word"),
+        Index(
+            "uq_article_locator",
+            "release_id",
+            "source",
+            "locator",
+            unique=True,
+            postgresql_where="source <> 'grammardb'",
+        ),
     )
     release_id: Mapped[UUID] = mapped_column(primary_key=True)
     word_id: Mapped[UUID] = mapped_column(primary_key=True)

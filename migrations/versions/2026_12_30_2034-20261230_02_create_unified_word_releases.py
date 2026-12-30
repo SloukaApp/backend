@@ -127,9 +127,14 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint(
             "release_id", "word_id", "record_no", name=op.f("pk_dictionary_source_records")
         ),
-        sa.UniqueConstraint(
-            "release_id", "source", "locator", name=op.f("uq_dictionary_source_records_release_id")
-        ),
+        sa.UniqueConstraint("release_id", "source", "locator", "word_id", name="uq_record_word"),
+    )
+    op.create_index(
+        "uq_article_locator",
+        "dictionary_source_records",
+        ["release_id", "source", "locator"],
+        unique=True,
+        postgresql_where="source <> 'grammardb'",
     )
     op.create_table(
         "word_senses",
