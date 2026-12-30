@@ -35,7 +35,7 @@ from src.modules.search.dto import (
     WordSummary,
 )
 
-_PRIORITY = {"lemma": 0, "variant": 1, "form": 2}
+_PRIORITY = {"lemma": 0, "variant": 1, "form": 2, "synonym": 3}
 _SUGGESTION_LIMIT = 5
 
 
@@ -69,7 +69,7 @@ async def lookup(session: AsyncSession, release_id: UUID, data: WordQuery) -> Wo
     # UNION removes repeated readings from different sources, but keeps different
     # grammatical interpretations of the same spelling.
     missing = literal(None, String)
-    hits = union(
+    direct = union(
         select(
             WordVersion.word_id,
             WordVersion.lemma.label("spelling"),
@@ -83,6 +83,18 @@ async def lookup(session: AsyncSession, release_id: UUID, data: WordQuery) -> Wo
         select(WordForm.word_id, WordForm.spelling, literal("form"), SourceRecord.tag, WordForm.tag)
         .join(SourceRecord)
         .where(WordForm.release_id == release_id, WordForm.key == key),
+    ).cte("direct")
+    # Some Klyshka members (e.g. пёс) have no standalone lexical record.
+    # Surface the owning group only in the absence of a direct interpretation.
+    hits = union(
+        select(direct),
+        select(
+            SynonymMember.word_id, SynonymMember.spelling, literal("synonym"), missing, missing
+        ).where(
+            SynonymMember.release_id == release_id,
+            SynonymMember.key == key,
+            ~exists(select(direct.c.word_id)),
+        ),
     ).subquery()
     defined = exists().where(
         Definition.release_id == release_id, Definition.word_id == WordVersion.word_id

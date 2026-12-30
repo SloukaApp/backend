@@ -435,6 +435,12 @@ async def test_reverse_synonyms_keep_group_boundaries_and_uncertain_members(
                 )
             )
     await session.flush()
+    missing = await repository.lookup(session, release, WordQuery(query="няма"))
+    assert [item.id for item in missing.items] == [head]
+    assert missing.items[0].matches[0].kind == "synonym"
+    assert missing.items[0].matches[0].spelling == "няма"
+    exact = await repository.lookup(session, release, WordQuery(query="шлях"))
+    assert [item.id for item in exact.items] == [target]
     forward = await repository.detail(session, release, head)
     assert forward is not None
     assert [[m.spelling for m in g.members] for g in forward.synonyms] == groups

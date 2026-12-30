@@ -69,7 +69,7 @@ class WordQuery(BaseModel):
 
 
 class Reading(BaseModel):
-    kind: Literal["lemma", "variant", "form"]
+    kind: Literal["lemma", "variant", "form", "synonym"]
     spelling: str
     tag: str | None = None
     features: dict[str, str] = Field(default_factory=dict)
