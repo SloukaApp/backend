@@ -84,7 +84,9 @@ def main() -> None:
         print(asyncio.run(run(args)))
     except ValidationError:
         sys.exit("Invalid dictionary record or database configuration.")
-    except InvalidReleaseError, SQLAlchemyError:
+    except InvalidReleaseError as exc:
+        sys.exit(f"Release rejected: {exc}")
+    except SQLAlchemyError:
         sys.exit("Dictionary operation failed. Check database and release state.")
     except httpx.HTTPError:
         sys.exit("Dictionary download failed.")
