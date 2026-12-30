@@ -130,3 +130,17 @@ class TranslationService:
             )
         await self.cache.put(key, result)
         return result
+
+
+class ReleasePreviewService:
+    """Uncached search on one unpublished release, only for the offline compiler."""
+
+    def __init__(self, uow: UnitOfWork, release_id: UUID) -> None:
+        self.uow = uow
+        self.release_id = release_id
+
+    async def lookup(self, data: WordQuery) -> WordPage:
+        return await repository.lookup(self.uow.session, self.release_id, data)
+
+    async def detail(self, word_id: UUID) -> WordDetail | None:
+        return await repository.detail(self.uow.session, self.release_id, word_id)

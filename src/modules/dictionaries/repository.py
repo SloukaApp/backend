@@ -182,7 +182,9 @@ def _word_rows(
     rows: _Rows, forms: list[_FormRow], release_id: UUID, word_id: UUID, word: WordInput
 ) -> None:
     version = {"release_id": release_id, "word_id": word_id}
-    preview = next((d.text for a in word.articles for d in a.definitions), None)
+    preview = next((d.text for a in word.articles for d in a.definitions if d.text), None)
+    if preview and len(preview) > 200:
+        preview = preview[:199].rstrip() + "…"
     rows[WordVersion].append(
         {
             **version,

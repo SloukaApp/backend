@@ -3,13 +3,17 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from uuid import UUID, uuid7
 
+import httpx
 import pytest
+from redis.asyncio import Redis
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.core.config import Settings
+from src import main
+from src.core.config import RedisConfig, Settings, get_settings
 from src.core.db import build_engine, build_session_factory
 from src.core.uow import UnitOfWork
+from src.modules.auth.dependencies import get_confirmed_user
 from src.modules.dictionaries import models
 from src.modules.dictionaries.dto import (
     Article,
@@ -432,3 +436,56 @@ async def test_missing_persisted_forms_prevent_publication(writer: Writer) -> No
     async with service.uow:
         assert (await service.info(build.id)).state == "building"
         assert await service.active_id() == writer.initial
+
+
+async def test_http_cache_follows_activation_and_rollback(
+    writer: Writer,
+    decks_settings: Settings,
+    redis_test_server: tuple[Redis, RedisConfig],
+) -> None:
+    redis, config = redis_test_server
+    decks_settings.redis = config
+    app = main.create_app()
+    app.state.session_factory = writer.sessions
+    app.state.redis = redis
+    app.dependency_overrides[get_settings] = lambda: decks_settings
+    app.dependency_overrides[get_confirmed_user] = lambda: object()
+
+    async def publish(version: str, text: str) -> ReleaseInfo:
+        article = Article(
+            source="tsbm", locator="one", lemma="сло́ва", definitions=(Definition(text=text),)
+        )
+        word = WordInput(
+            identity=writer.prefix + "one",
+            lemma=article.lemma,
+            articles=(article,),
+            sense_indices=((1,),),
+        )
+        return await writer.ready(version, word)
+
+    first = await publish("first", "Пачатковае.")
+    second = await publish("second", "Удакладненае.")
+    service = writer.service()
+    expected = writer.initial
+    word_id = None
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test/api/v1/"
+    ) as client:
+        for release, text in (
+            (first, "Пачатковае."),
+            (second, "Удакладненае."),
+            (first, "Пачатковае."),
+        ):
+            async with service.uow:
+                await service.activate(release.id, expected)
+            expected = release.id
+            results = (
+                (await client.get("words", params={"query": "СЛОВА"})).raise_for_status().json()
+            )
+            assert results["total"] == 1
+            item = results["items"][0]
+            assert item["preview"] == text
+            word_id = word_id or item["id"]
+            assert word_id == item["id"]
+            detail = (await client.get(f"words/{word_id}")).raise_for_status().json()
+            assert detail["senses"][0]["definitions"][0]["text"] == text
