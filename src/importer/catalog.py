@@ -1,4 +1,4 @@
-"""Pinned input manifest. Only the explicit fetch command needs network access."""
+"""Pinned input manifest for explicit downloads and automatic release builds."""
 
 import hashlib
 import json

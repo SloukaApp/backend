@@ -84,7 +84,10 @@ jobs:
             }
             compose pull backend worker migrator
             compose run --rm --no-deps migrator
-            compose run --rm --no-deps migrator python -m src.importer ensure
+            echo 'Dictionary before deployment'
+            compose run --rm --no-deps -T migrator python -m src.importer status
+            echo 'Dictionary selected for deployment'
+            compose run --rm --no-deps -T migrator python -m src.importer ensure
             compose up -d --no-deps --wait --wait-timeout 120 backend worker
             curl --fail --silent --show-error --retry 5 --retry-delay 3 \
               --connect-timeout 5 --max-time 15 \
