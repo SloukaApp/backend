@@ -85,7 +85,8 @@ async def lookup(session: AsyncSession, release_id: UUID, data: WordQuery) -> Wo
         .where(WordForm.release_id == release_id, WordForm.key == key),
     ).cte("direct")
     # Some Klyshka members (e.g. пёс) have no standalone lexical record.
-    # Surface the owning group only in the absence of a direct interpretation.
+    # Surface the owning group if no lemma or spelling already links to it. An unrelated
+    # inflection with the same spelling must not hide the group.
     hits = union(
         select(direct),
         select(
@@ -93,7 +94,7 @@ async def lookup(session: AsyncSession, release_id: UUID, data: WordQuery) -> Wo
         ).where(
             SynonymMember.release_id == release_id,
             SynonymMember.key == key,
-            ~exists(select(direct.c.word_id)),
+            ~exists(select(direct.c.word_id).where(direct.c.kind.in_(("lemma", "variant")))),
         ),
     ).subquery()
     defined = exists().where(

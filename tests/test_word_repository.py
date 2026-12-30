@@ -446,6 +446,13 @@ async def test_reverse_synonyms_keep_group_boundaries_and_uncertain_members(
     assert [[m.spelling for m in g.members] for g in forward.synonyms] == groups
     assert all((g.source, g.locator) == ("klyshka", str(head)) for g in forward.synonyms)
 
+    other = await _word(session, release, "кіраваць")
+    session.add(_form(release, other, "кірунак", "IP"))
+    await session.flush()
+    mixed = await repository.lookup(session, release, WordQuery(query="кіру́нак"))
+    assert [item.id for item in mixed.items] == [other, head]
+    assert mixed.items[1].matches[0].kind == "synonym"
+
     queries: list[str] = []
 
     def capture(_conn: object, _cursor: object, statement: str, *args: object) -> None:

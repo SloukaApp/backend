@@ -147,7 +147,11 @@ class ArticlePart(_RecordItem, BaseModel):
 
 class SynonymMember(_RecordItem, BaseModel):
     __tablename__ = "synonym_members"
-    __table_args__ = (_source_fk(), Index("ix_synonym_reverse", "release_id", "key"))
+    __table_args__ = (
+        _source_fk(),
+        Index("ix_synonym_reverse", "release_id", "key"),
+        Index("ix_synonym_owner", "release_id", "word_id"),
+    )
     group_no: Mapped[int] = mapped_column(primary_key=True)
     spelling: Mapped[str]
     key: Mapped[str]
@@ -189,6 +193,7 @@ class DefinitionPart(_RecordItem, BaseModel):
 
     __tablename__ = "dictionary_definition_parts"
     __table_args__ = (
+        Index("ix_definition_parts_owner", "release_id", "word_id", "record_no", "position"),
         ForeignKeyConstraint(
             ["release_id", "word_id", "record_no", "position"],
             [
