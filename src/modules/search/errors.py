@@ -1,6 +1,10 @@
 from src.core.errors import ApplicationError
 
 
+class WordNotFoundError(ApplicationError):
+    pass
+
+
 class SearchUnavailableError(ApplicationError):
     pass
 

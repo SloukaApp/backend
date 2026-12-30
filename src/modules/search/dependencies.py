@@ -1,21 +1,50 @@
+from collections.abc import AsyncIterator
 from typing import Annotated, cast
 
+from asyncpg.exceptions import PostgresError  # type: ignore[import-untyped]
 from fastapi import Depends, Request
+from sqlalchemy.exc import SQLAlchemyError
 
-from src.core.dependencies import RedisDep, SettingsDep
+from src.core.dependencies import RedisDep, SettingsDep, UoWDep
 from src.modules.search.cache import RedisSearchCache
-from src.modules.search.service import SearchService
+from src.modules.search.errors import SearchUnavailableError
+from src.modules.search.service import SearchService, TranslationService
 from src.modules.search.verbum import VerbumClient
 
 
-def get_search_service(request: Request, redis: RedisDep, settings: SettingsDep) -> SearchService:
-    return SearchService(
+async def map_word_database_errors() -> AsyncIterator[None]:
+    """Cover connection failures during authentication, dictionary reads and UoW exit."""
+    try:
+        yield
+    except (SQLAlchemyError, PostgresError, OSError) as exc:
+        raise SearchUnavailableError() from exc
+
+
+def get_search_cache(redis: RedisDep, settings: SettingsDep) -> RedisSearchCache:
+    return RedisSearchCache(
+        redis, key_prefix=settings.redis.key_prefix, ttl_seconds=settings.cache.ttl_days * 86400
+    )
+
+
+SearchCacheDep = Annotated[RedisSearchCache, Depends(get_search_cache)]
+
+
+async def get_search_service(uow: UoWDep, cache: SearchCacheDep) -> AsyncIterator[SearchService]:
+    service = SearchService(uow, cache)
+    yield service
+    # The router has committed its read scope, but a cache outage can still return a 503.
+    await service.cache_result()
+
+
+def get_translation_service(
+    request: Request, cache: SearchCacheDep, settings: SettingsDep
+) -> TranslationService:
+    return TranslationService(
         client=cast(VerbumClient, request.app.state.verbum_client),
-        cache=RedisSearchCache(
-            redis, key_prefix=settings.redis.key_prefix, ttl_seconds=settings.cache.ttl_days * 86400
-        ),
+        cache=cache,
         dictionaries=settings.verbum.dictionary_ids,
     )
 
 
-SearchServiceDep = Annotated[SearchService, Depends(get_search_service)]
+SearchServiceDep = Annotated[SearchService, Depends(get_search_service, scope="function")]
+TranslationServiceDep = Annotated[TranslationService, Depends(get_translation_service)]

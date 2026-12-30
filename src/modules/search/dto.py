@@ -34,59 +34,32 @@ class Source(BaseModel):
     article_id: str
 
 
-class DictionaryEntry(BaseModel):
-    word: str
-    source: Source
-
-
-class LexicalEntry(DictionaryEntry):
-    alternative_words: list[str]
-    homonym: str | None
-    grammar: str | None
-    phrases: list[str]
-
-
-class DefinitionExample(BaseModel):
-    text: str
-    citation: str | None
-
-
-class Definition(BaseModel):
-    number: int | None
-    text: str
-    examples: list[DefinitionExample]
-    notes: list[str]
-
-
 class Translation(BaseModel):
     number: int | None
     text: str
     examples: list[str]
 
 
-class SearchEntry(LexicalEntry):
-    definitions: list[Definition]
-    related: list[str]
-
-
-class TranslateEntry(LexicalEntry):
+class TranslateEntry(BaseModel):
+    word: str
+    source: Source
+    alternative_words: list[str]
+    homonym: str | None
+    grammar: str | None
+    phrases: list[str]
     translations: list[Translation]
 
 
-class SynonymsEntry(DictionaryEntry):
-    synonyms: str
-
-
-class DictionaryResult[EntryType: DictionaryEntry](BaseModel):
+class TranslateResult(BaseModel):
     query: str
-    items: list[EntryType]
+    items: list[TranslateEntry]
     suggestions: list[str]
     pagination: Pagination
 
 
-SearchResult = DictionaryResult[SearchEntry]
-TranslateResult = DictionaryResult[TranslateEntry]
-SynonymsResult = DictionaryResult[SynonymsEntry]
+class DefinitionExample(BaseModel):
+    text: str
+    citation: str | None
 
 
 class WordQuery(BaseModel):

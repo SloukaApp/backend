@@ -155,7 +155,7 @@ def _collect_variants(header: Node, heads: list[Node], homonym: Node | None) -> 
 def parse_translation(root: Node) -> TranslationEntry:
     if any(node.tag == "ins" for node in root.descendants()):
         _apply_rbs_edits(root)
-    heads = headword_nodes(root, "b")
+    heads = headword_nodes(root)
     head = heads[0]
     paragraphs = [child for child in root.children if isinstance(child, Node)]
     if not paragraphs or head not in paragraphs[0].descendants():

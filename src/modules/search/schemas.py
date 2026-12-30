@@ -1,6 +1,23 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from src.modules.search.dto import SearchQuery
+from src.modules.search.dto import SearchQuery, WordDetail, WordPage, WordQuery
+
+
+class WordRequest(WordQuery):
+    model_config = ConfigDict(extra="forbid")
+
+    query: SearchQuery = Field(
+        description="Trimmed lowercase query, 1–200 characters without ASCII controls. "
+        "Stress marks are preserved."
+    )
+
+
+class WordPageResponse(WordPage):
+    """Unique matching words with all matching readings, paginated by word."""
+
+
+class WordDetailResponse(WordDetail):
+    """Dictionary sources, spellings, forms, senses and synonym groups for one word."""
 
 
 class SearchRequest(BaseModel):
@@ -23,63 +40,24 @@ class SourceResponse(BaseModel):
     article_id: str
 
 
-class DictionaryEntryResponse(BaseModel):
-    word: str
-    source: SourceResponse
-
-
-class LexicalEntryResponse(DictionaryEntryResponse):
-    alternative_words: list[str]
-    homonym: str | None
-    grammar: str | None
-    phrases: list[str]
-
-
-class DefinitionExampleResponse(BaseModel):
-    text: str
-    citation: str | None
-
-
-class DefinitionResponse(BaseModel):
-    number: int | None
-    text: str
-    examples: list[DefinitionExampleResponse]
-    notes: list[str]
-
-
 class TranslationResponse(BaseModel):
     number: int | None
     text: str
     examples: list[str]
 
 
-class SearchEntryResponse(LexicalEntryResponse):
-    definitions: list[DefinitionResponse]
-    related: list[str]
-
-
-class TranslateEntryResponse(LexicalEntryResponse):
+class TranslateEntryResponse(BaseModel):
+    word: str
+    source: SourceResponse
+    alternative_words: list[str]
+    homonym: str | None
+    grammar: str | None
+    phrases: list[str]
     translations: list[TranslationResponse]
 
 
-class SynonymsEntryResponse(DictionaryEntryResponse):
-    synonyms: str
-
-
-class DictionaryResponse[EntryType: DictionaryEntryResponse](BaseModel):
+class TranslateResponse(BaseModel):
     query: str
-    items: list[EntryType]
+    items: list[TranslateEntryResponse]
     suggestions: list[str]
     pagination: PaginationResponse
-
-
-class SearchResponse(DictionaryResponse[SearchEntryResponse]):
-    pass
-
-
-class TranslateResponse(DictionaryResponse[TranslateEntryResponse]):
-    pass
-
-
-class SynonymsResponse(DictionaryResponse[SynonymsEntryResponse]):
-    pass
