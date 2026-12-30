@@ -404,6 +404,25 @@ async def test_full_detail_and_form_match_keep_source_provenance(session: AsyncS
     assert detail.synonyms == []
 
 
+def _synonym_groups(
+    session: AsyncSession, release: UUID, head: UUID, groups: list[list[str]]
+) -> None:
+    for group, spellings in enumerate(groups):
+        for position, spelling in enumerate(spellings):
+            session.add(
+                SynonymMember(
+                    release_id=release,
+                    word_id=head,
+                    record_no=1,
+                    group_no=group,
+                    position=position,
+                    spelling=spelling,
+                    key=lookup_key(spelling),
+                    label="разм." if position == 1 else None,
+                )
+            )
+
+
 async def test_reverse_synonyms_keep_group_boundaries_and_uncertain_members(
     session: AsyncSession,
 ) -> None:
@@ -420,20 +439,7 @@ async def test_reverse_synonyms_keep_group_boundaries_and_uncertain_members(
         ["пу́ць", "кіру́нак"],
         ["пу́ць", "даро́га"],
     ]
-    for group, spellings in enumerate(groups):
-        for position, spelling in enumerate(spellings):
-            session.add(
-                SynonymMember(
-                    release_id=release,
-                    word_id=head,
-                    record_no=1,
-                    group_no=group,
-                    position=position,
-                    spelling=spelling,
-                    key=lookup_key(spelling),
-                    label="разм." if position == 1 else None,
-                )
-            )
+    _synonym_groups(session, release, head, groups)
     await session.flush()
     missing = await repository.lookup(session, release, WordQuery(query="няма"))
     assert [item.id for item in missing.items] == [head]
@@ -469,3 +475,86 @@ async def test_reverse_synonyms_keep_group_boundaries_and_uncertain_members(
     assert reverse.synonyms[1].members[1].word_id == target
     assert len(queries) <= 8
     assert all(query.startswith("SELECT") for query in queries)
+
+
+async def test_numbered_synonym_groups_under_an_unmarked_head_keep_distinct_stress(
+    session: AsyncSession,
+) -> None:
+    release = await _release(session)
+    head = await _word(session, release, "галіна", source="klyshka")
+    branch = await _word(session, release, "галі́на")
+    field = await _word(session, release, "галіна́")
+    session.add(_variant(release, branch, "галіна"))
+    groups = [["галі́на", "сук"], ["галі́на", "лапа"], ["галіна́", "участак", "ніва"]]
+    _synonym_groups(session, release, head, groups)
+    await session.flush()
+
+    article = await repository.detail(session, release, head)
+    assert article is not None
+    assert [[m.spelling for m in g.members] for g in article.synonyms] == groups
+    assert [g.members[0].word_id for g in article.synonyms] == [branch, branch, field]
+    first = await repository.detail(session, release, branch)
+    second = await repository.detail(session, release, field)
+    assert first is not None
+    assert second is not None
+    assert first.synonyms == article.synonyms[:2]
+    assert second.synonyms == article.synonyms[2:]
+
+
+async def test_synonyms_match_variants_per_key_and_leave_homonyms_unresolved(
+    session: AsyncSession,
+) -> None:
+    release = await _release(session)
+    head = await _word(session, release, "пакута", source="klyshka")
+    target = await _word(session, release, "му́чанне")
+    session.add(_variant(release, target, "му́ка"))
+    session.add(_variant(release, target, "му́ка", 2))
+    await _word(session, release, "мука́", homonym="I")
+    await _word(session, release, "мука́", homonym="II")
+    other = await _word(session, release, "боль")
+    groups = [
+        ["пакута", "Му́ка", "бо́ль"],
+        ["пакута", "мука́"],
+        ["пакута", "мука"],
+    ]
+    _synonym_groups(session, release, head, groups)
+    await session.flush()
+
+    article = await repository.detail(session, release, head)
+    assert article is not None
+    exact, ambiguous, unmarked = article.synonyms
+    assert [m.word_id for m in exact.members] == [head, target, other]
+    assert ambiguous.members[1].word_id is None
+    assert unmarked.members[1].word_id is None
+    reverse = await repository.detail(session, release, target)
+    assert reverse is not None
+    assert reverse.synonyms == [exact, unmarked]
+
+
+async def test_direct_synonym_groups_exclude_only_explicit_conflicts(
+    session: AsyncSession,
+) -> None:
+    release = await _release(session)
+    head = await _word(session, release, "галі́на", source="klyshka")
+    session.add(_variant(release, head, "галіна"))
+    field = await _word(session, release, "ніва")
+    groups = [
+        ["галі́на", "сук"],
+        ["галіна́", "ніва"],
+        ["галіна", "лапа"],
+        ["галінка", "сучок"],
+    ]
+    _synonym_groups(session, release, head, groups)
+    await session.flush()
+
+    article = await repository.detail(session, release, head)
+    assert article is not None
+    assert [[m.spelling for m in g.members] for g in article.synonyms] == [
+        groups[0],
+        groups[2],
+        groups[3],
+    ]
+    reverse = await repository.detail(session, release, field)
+    assert reverse is not None
+    (area,) = reverse.synonyms
+    assert [m.word_id for m in area.members] == [None, field]
