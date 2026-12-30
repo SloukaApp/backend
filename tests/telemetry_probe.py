@@ -47,8 +47,8 @@ async def run() -> None:
     ):
         for path, expected in [
             ("openapi.json", 200),
-            ("search?query=BE24_CANARY", 401),
-            ("search?query=BE24_CANARY", 429),
+            ("words?query=BE24_CANARY", 401),
+            ("words?query=BE24_CANARY", 429),
             ("test-error", 500),
             (f"decks/{uuid7()}/cards/", 401),
             (f"decks/{uuid7()}/cards/", 401),

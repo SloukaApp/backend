@@ -37,7 +37,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             maximum=config.api_ip_max_requests,
         )
         self.route_budgets: dict[Route, IpBudget] = {
-            Route("GET", f"{API_V1_PREFIX}/search"): IpBudget(
+            Route("GET", f"{API_V1_PREFIX}/words"): IpBudget(
                 name="search:ip",
                 window_seconds=config.search_ip_window_seconds,
                 maximum=config.search_ip_max_requests,
@@ -67,7 +67,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = get_route_path(request.scope)
-        route = Route(request.method, path)
+        words = f"{API_V1_PREFIX}/words"
+        route = Route(request.method, words if path.startswith(f"{words}/") else path)
         is_api_path = path == API_V1_PREFIX or path.startswith(f"{API_V1_PREFIX}/")
         if not is_api_path or route in self.exempt_routes:
             return await call_next(request)

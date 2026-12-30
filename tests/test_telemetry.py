@@ -267,7 +267,7 @@ async def test_early_rejection_reports_both_budgets(
     spans: InMemorySpanExporter,
     reader: InMemoryMetricReader,
 ) -> None:
-    path = "/api/v1/search"
+    path = "/api/v1/words"
     first = await client.get(path)
     denied = await client.get(path + "?query=PRIVATE_CANARY")
     assert (first.status_code, denied.status_code) == (401, 429)
@@ -360,7 +360,7 @@ async def test_route_fallbacks(
         await client.post("/read-only"),
         await client.get("/items/PRIVATE_CANARY/"),
         await client.options(
-            "/api/v1/search",
+            "/api/v1/words",
             headers={"Origin": "http://localhost:8000", "Access-Control-Request-Method": "GET"},
         ),
     ]
@@ -372,7 +372,7 @@ async def test_route_fallbacks(
             ("GET", "unmatched", 404): 1,
             ("POST", "/read-only", 405): 1,
             ("GET", "/items/{item_id}/", 422): 1,
-            ("OPTIONS", "/api/v1/search", 200): 1,
+            ("OPTIONS", "/api/v1/words", 200): 1,
         },
     )
     routes = {
@@ -385,7 +385,7 @@ async def test_route_fallbacks(
         "unmatched",
         "/read-only",
         "/items/{item_id}/",
-        "/api/v1/search",
+        "/api/v1/words",
     ]
 
 
@@ -485,9 +485,9 @@ async def test_redis_failure_before_routing(
 ) -> None:
     redis = cast(Redis, app.state.redis)
     monkeypatch.setattr(redis, "eval", AsyncMock(side_effect=RedisError("PRIVATE_CANARY")))
-    response = await client.get("/api/v1/search")
+    response = await client.get("/api/v1/words")
     assert response.status_code == 503
-    assert_http_metrics(reader, {("GET", "/api/v1/search", 503): 1})
+    assert_http_metrics(reader, {("GET", "/api/v1/words", 503): 1})
     data = reader.get_metrics_data()
     assert data
     assert "slouka.rate_limit.rejections" not in exported_metrics(data)

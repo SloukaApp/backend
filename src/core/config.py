@@ -132,7 +132,7 @@ class CacheConfig(BaseModel):
 
 class VerbumConfig(BaseModel):
     url: HttpUrl = HttpUrl("https://verbum.by/api/search")
-    dictionary_ids: tuple[str, ...] = ("tsblm2022", "tsbm", "klyshka", "rbs10")
+    dictionary_ids: tuple[str, ...] = ("rbs10",)
     connect_timeout_seconds: float = Field(default=5.0, gt=0)
     read_timeout_seconds: float = Field(default=10.0, gt=0)
     max_retries: int = Field(default=2, ge=0, le=3)
