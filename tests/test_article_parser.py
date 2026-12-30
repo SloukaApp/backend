@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -241,3 +242,31 @@ def test_klyshka_context_directly_introducing_phrases_is_kept(tmp_path: Path) ->
         Synonym(spelling="на пару", label="удваіх"),
         Synonym(spelling="у пары", label="удваіх"),
     )
+
+
+def test_previous_verbum_examples_retain_meaning_offline(tmp_path: Path) -> None:
+    """Highlight wrappers are inserted by Verbum and absent from the local editions."""
+
+    def parse_fixture(name: str) -> Article:
+        fixture = Path(__file__).parent / "fixtures" / "verbum" / f"{name}.json"
+        data = json.loads(fixture.read_text(encoding="utf-8"))
+        path = tmp_path / f"{name}.html"
+        content = data["Content"].replace("<highlight>", "").replace("</highlight>", "")
+        path.write_text(content, encoding="utf-8")
+        (entry,) = iter_articles(data["DictionaryID"], path)
+        return entry
+
+    adjective = parse_fixture("tsbm_punsovy")
+    assert adjective.lemma == "пунсо́вы"
+    assert adjective.definitions[0].examples[1].citation == "Савіцкі."
+    castle = parse_fixture("tsbm_notes_phrases")
+    assert castle.lemma == "за́мак"
+    assert len(castle.definitions) == 3
+    assert castle.definitions[0].examples[0].citation == "Карпаў."
+    assert len(castle.phrases) == 1
+    heavy = parse_fixture("tsblm_alternatives")
+    assert heavy.spellings == ("цяжкі́",)
+    assert len(heavy.phrases) == 4
+    soon = parse_fixture("klyshka_synonyms")
+    assert len(soon.synonyms) == 4
+    assert soon.synonyms[0][1].spelling == "хутка"
