@@ -89,3 +89,4 @@ jobs:
             curl --fail --silent --show-error --retry 5 --retry-delay 3 \
               --connect-timeout 5 --max-time 15 \
               https://api.slouka.csmmark.me/api/v1/openapi.json -o /dev/null
+            compose exec -T backend python -m src.importer.smoke production

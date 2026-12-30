@@ -92,7 +92,7 @@ docker compose run --rm --no-deps migrator python -m src.importer ensure
 знака ударения. Буквы і/й, у/ў, е/ё различаются. Отдельные варианты разбора
 одной формы остаются в `matches`.
 
-### Сборка и откат
+### Сборка по шагам
 
 Один релиз объединяет ТСБМ, ТСБЛМ-2022 и словарь М. Клышки из
 [slouniki](https://github.com/verbumby/slouniki/tree/91ca19a768eacbe6a96c976bfbb9e6d53f826b61)
@@ -103,7 +103,8 @@ Slouka переводит разметку ударений, раскрывае�
 данных. Условия отдельных изданий собраны в [исследовании источников](https://github.com/SloukaApp/backend/issues/14).
 
 Для раздельного запуска шагов из корня backend используйте следующие команды.
-UUID берите из вывода `status` и `build`.
+В `OLD` запишите поле `id` из вывода `status` или `none` при первом включении,
+в `NEW` — поле `id` из вывода `build`.
 
 ```bash
 uv run python -m src.importer fetch
@@ -111,12 +112,11 @@ uv run python -m src.importer status
 uv run python -m src.importer build
 uv run python -m src.importer validate "$NEW"
 uv run python -m src.importer activate "$NEW" --expected "$OLD"
-uv run python -m src.importer rollback "$OLD" --expected "$NEW"
 ```
 
-При первом включении передайте `--expected none`. Сборка обрабатывает входные файлы
-порциями, сортирует записи во временном каталоге и сверяет число записей с каталогом
-источников. Держите свободное место для временных файлов и ещё одной копии словаря
+При первом включении получится `--expected none`. Сборка обрабатывает файлы порциями,
+сортирует записи во временном каталоге и сверяет их число с каталогом источников.
+Держите свободное место для временных файлов и ещё одной копии словаря
 в PostgreSQL. `validate` повторяет проверки количества и контрольные запросы.
 `activate` проверяет поиск и меняет указатель под блокировкой. Если текущая версия
 изменилась, проверьте `status` перед повтором. Повторный запуск после прерывания
@@ -159,13 +159,13 @@ uv run python -m src.importer.matching.train var/dictionary --check
 границы значений, затем запустите обучение без `--check`, перенесите проверенные
 веса и порог в `classifier.py` и повысьте версию компилятора.
 
-### Автоматический деплой словаря
+### Деплой словаря
 
-При включённом `DEPLOY_ENABLED` [Release](.github/workflows/release.yaml) запускает
-`ensure` на сервере после миграций и до обновления API и воркера. Команды выполняются
-в одноразовых контейнерах из того же образа, что и новый API. На сервере нужны
-работающий PostgreSQL и место для ещё одного релиза, временных файлов и журнала
-PostgreSQL. Для первой сборки или новой версии нужен исходящий HTTPS к
+При `DEPLOY_ENABLED=true` [Release](.github/workflows/release.yaml) на `main`
+запускает миграции и затем `ensure` в одноразовых контейнерах из нового образа.
+Только после этого обновляются API и воркер. PostgreSQL и Redis уже должны работать.
+Проверьте свободное место под временные файлы Docker, ещё один релиз с индексами
+и журнал PostgreSQL (WAL). Для первой сборки или новой версии нужен исходящий HTTPS к
 `raw.githubusercontent.com` и `repo.maven.apache.org`.
 
 Импортёр сравнивает описания источников, версию компилятора и параметры
@@ -174,26 +174,119 @@ PostgreSQL. Для первой сборки или новой версии ну
 проверки перед переключением. В обоих случаях доступ к источникам не требуется.
 При отсутствии сборки импортёр запускает полный импорт с уже обученной моделью.
 
-Ошибка загрузки, сборки или проверки прерывает деплой до обновления API и воркера.
-Предыдущий словарь остаётся активным. После устранения причины повторите деплой.
-Если ошибка произошла уже **после** активации, автоматического отката нет.
-Для ручного отката используйте `rollback` выше. Следующий деплой снова выберет
-словарь, закреплённый в разворачиваемом образе.
+#### Перед обновлением
 
-### Ручной запуск с Docker Compose
+Исключите параллельные деплои и переключения. Заранее сохраните защищённую копию
+`production.env` и обоих файлов Compose. Release их не архивирует. Локально
+запишите ревизию (`git rev-parse HEAD`) и сохраните свою `.env`.
 
-Для повторного запуска выберите конфигурацию Compose и образ целевого окружения.
-После миграций выполните команды при работающем PostgreSQL.
+Сохраните прежнее значение `VERBUM__DICTIONARY_IDS` (в старом шаблоне
+`["tsblm2022","tsbm","klyshka","rbs10"]`). С одним `rbs10` старые `/search`
+и `/synonyms` лишатся источников. Новый API сам выбирает `rbs10` для перевода.
+
+**Production.** Сверьте образы `backend` и `worker` в выводе `docker ps`. Сохраните
+полный адрес общего образа с digest в `OLD_IMAGE` и проверьте его доступность.
+Для проверки перед деплоем задайте `BACKEND_IMAGE=$OLD_IMAGE`, для ручного
+обновления и проверки после деплоя подставьте digest из Publish image.
 
 ```bash
-docker compose run --rm --no-deps migrator python -m src.importer ensure
-docker compose run --rm --no-deps migrator python -m src.importer status
+cd /opt/slouka || exit 1
+docker ps --no-trunc --filter label=com.docker.compose.project=slouka \
+  --format '{{.Names}} {{.Image}}'
+export APP_ENV_FILE=/opt/slouka/production.env
+export BACKEND_IMAGE='ghcr.io/sloukaapp/backend@sha256:<digest>'
+compose() {
+  docker compose --project-name slouka --env-file production.env \
+    -f docker-compose.yaml -f docker-compose.prod.yaml "$@"
+}
 ```
 
-Для офлайн-запуска подключите каталог проверенных файлов через
-`-v "$PWD/var/dictionary:/inputs:ro"` с правом чтения у пользователя контейнера
-и выполните `python -m src.importer update --root /inputs`. При первом развёртывании
-отдельно проверьте наличие активного релиза и доступность обоих маршрутов.
+**Локально.** В отдельной оболочке из `backend/` используйте те же файлы, что и `make up`.
+
+```bash
+compose() { docker compose -f docker-compose.yaml -f docker-compose.override.yaml "$@"; }
+```
+
+Для любого из двух окружений используйте Bash и `jq`.
+
+```bash
+set -o pipefail
+dictionary() { compose run --rm --no-deps -T migrator python -m src.importer "$@"; }
+```
+
+#### Публикация
+
+`dictionary status` показывает только активный релиз. Сохраните оба UUID вне сессии.
+**До автоматического деплоя** запишите в `OLD` текущий `id` или `none` при первой
+установке без словарных таблиц. После `ensure` возьмите `id` из журнала Release,
+запишите в `NEW` и сверьте с `dictionary status`. Если в работающем образе ещё нет
+импортёра, проверяйте существующие таблицы через образ с импортёром.
+
+Для ручной установки на production с доступом к GHCR выполните
+`compose pull backend worker migrator && compose run --rm --no-deps migrator`.
+Локально миграции применяет `make up`. После миграций опубликуйте словарь.
+
+```bash
+OLD=$(dictionary status | jq -Rer 'if . == "none" then . else fromjson.id end') &&
+  printf 'OLD=%s\n' "$OLD" &&
+  NEW=$(dictionary ensure | jq -er '.id') &&
+  printf 'NEW=%s\n' "$NEW" &&
+  test "$(dictionary status | jq -er '.id')" = "$NEW"
+```
+
+Для офлайн-сборки вместо `dictionary ensure` используйте
+`compose run --rm --no-deps -T -v "$PWD/var/dictionary:/inputs:ro" migrator python -m src.importer update --root /inputs`.
+Файлы должны быть доступны пользователю контейнера для чтения.
+После ручной публикации на production выполните
+`compose up -d --no-deps --wait --wait-timeout 120 backend worker`.
+Проверьте `compose ps` и под подтверждённой учётной записью найдите `сабакамі`
+через `/api/v1/words`, затем откройте `/api/v1/words/{word_id}` по полученному ID.
+
+#### Восстановление
+
+Ошибка импорта до активации прерывает деплой и сохраняет прежний словарь.
+После активации сбой запуска сервисов или HTTP-проверки не вызывает автоматического
+отката. При сбое остановитесь и проверьте `dictionary status` и `compose ps`.
+Откат не освобождает место. Повторный деплой снова выберет словарь из образа.
+
+**Откат только словаря.** В образе с импортёром используйте два разных сохранённых
+UUID. Если активен другой релиз, выясните причину. Не меняйте `--expected`.
+
+```bash
+test "${OLD:?}" != none && test "$OLD" != "${NEW:?}" &&
+  test "$(dictionary status | jq -er '.id')" = "$NEW" &&
+  dictionary validate "$OLD" &&
+  dictionary rollback "$OLD" --expected "$NEW" &&
+  dictionary status
+```
+
+Убедитесь, что итоговый `id` совпадает с `OLD`, и повторите проверку поиска.
+
+**Возврат приложения.** При первом включении (`OLD=none`) предыдущего UUID нет.
+Если нужно вернуть прежнее приложение, восстановите API и воркер вместе.
+Оставьте новые таблицы и индексы в БД.
+Старый API с Verbum их не использует. Не запускайте старый мигратор, `ensure`
+или `alembic downgrade` — откат миграции `20261230_02` удалит словарные данные.
+
+На production продолжайте только с известным digest и восстановленными
+в `/opt/slouka` файлами Compose и `production.env` прежнего выпуска.
+
+```bash
+export BACKEND_IMAGE="${OLD_IMAGE:?}"
+compose up -d --no-deps --wait --wait-timeout 120 backend worker
+compose ps backend worker
+```
+
+Локально выполните `compose stop backend worker`, верните прежнюю ревизию
+и её `.env` в том же каталоге. Вместо `make up` запустите только приложение.
+
+```bash
+compose up -d --build --no-deps --wait --wait-timeout 120 backend worker
+compose ps backend worker
+```
+
+Для API до перехода на `/words` проверьте `/api/v1/search`, `/api/v1/synonyms`
+и `/api/v1/translate` с подтверждённой учётной записью.
 
 ## Метрики и трассировка
 
