@@ -4,6 +4,8 @@ The two dictionaries often follow the same ordering. Same-position pairs in
 equal-sized, unambiguous articles give weak positives, all off-diagonals give
 weak negatives. This heuristic is never used as ground truth for evaluation.
 The alignment rules handle references and conflicting qualifiers separately.
+Grouped results compare the checked-in model's pair links with the final
+sense groups after matching the same two dictionaries by headword.
 The held-out sets in labels.tsv were annotated by an agent from the two glosses
 without model predictions. They are not an estimate from a random sample of
 dictionary traffic or a human-adjudicated benchmark.
@@ -20,7 +22,8 @@ from random import Random
 
 from src.importer.matching.classifier import MODEL, Model
 from src.importer.matching.features import Features, Gloss, describe, features
-from src.importer.matching.senses import Scores, links, pair_scores
+from src.importer.matching.senses import Scores, align_senses, links, pair_scores
+from src.importer.matching.words import match_words
 from src.modules.dictionaries.dto import Article
 from src.modules.dictionaries.normalization import accented_key, lookup_key
 
@@ -122,6 +125,14 @@ class Metrics:
     linked_lemmas: int = 0
     erroneous_lemmas: int = 0
 
+    def add(self, predicted: Pairs, expected: Pairs) -> None:
+        errors = predicted - expected
+        self.true += len(predicted & expected)
+        self.false += len(errors)
+        self.missed += len(expected - predicted)
+        self.linked_lemmas += bool(predicted)
+        self.erroneous_lemmas += bool(errors)
+
     def report(self) -> str:
         precision = self.true / max(1, self.true + self.false)
         recall = self.true / max(1, self.true + self.missed)
@@ -146,13 +157,38 @@ class Metrics:
 def evaluate(cases: dict[str, Case], threshold: float) -> Metrics:
     metrics = Metrics()
     for scores, expected in cases.values():
-        predicted = links(scores, threshold)
-        metrics.true += len(predicted & expected)
-        metrics.false += len(predicted - expected)
-        metrics.missed += len(expected - predicted)
-        metrics.linked_lemmas += bool(predicted)
-        metrics.erroneous_lemmas += bool(predicted - expected)
+        metrics.add(links(scores, threshold), expected)
     return metrics
+
+
+def _grouped_pairs(old: Article, new: Article) -> Pairs:
+    for word in match_words((old, new), (), align_senses):
+        # Indices are local to one word. Its articles are sorted by source,
+        # whereas annotations always run from the old dictionary to the new.
+        if len(word.articles) != 2:
+            continue
+        rows = {
+            article.source: row
+            for article, row in zip(word.articles, word.sense_indices, strict=True)
+        }
+        return {
+            (i, j)
+            for i, left in enumerate(rows[old.source])
+            for j, right in enumerate(rows[new.source])
+            if left == right
+        }
+    return set()
+
+
+def evaluate_grouping(old: Corpus, new: Corpus, cases: dict[str, Case]) -> tuple[Metrics, int]:
+    """Compare final groups to labels and count lemmas changed from checked-in pair links."""
+    metrics = Metrics()
+    changed = 0
+    for key, (scores, expected) in cases.items():
+        predicted = _grouped_pairs(old[key][0], new[key][0])
+        metrics.add(predicted, expected)
+        changed += predicted != links(scores, MODEL.threshold)
+    return metrics, changed
 
 
 def calibrate(validation: dict[str, Case]) -> float:
@@ -209,14 +245,22 @@ def train(tsbm: Iterable[Article], tsblm2022: Iterable[Article]) -> Model:
     validation = annotated(old, new, weights, labels, 8)
     model = Model(weights, calibrate(validation))
     print(model)
-    for tag, cases in (
-        ("Validation", validation),
-        ("Test", annotated(old, new, weights, labels, 9)),
-    ):
+    for tag, bucket in (("Validation", 8), ("Test", 9)):
+        cases = validation if bucket == 8 else annotated(old, new, weights, labels, bucket)
         pairs = sum(len(labels[key][0]) * labels[key][1] for key in cases)
         print(f"{tag} lemmas={len(cases)} pairs={pairs}")
         print("Rules", evaluate(cases, inf).report())
         print("Combined", evaluate(cases, model.threshold).report())
+        # align_senses uses MODEL even if this training run did not reproduce it.
+        if model != MODEL:
+            cases = annotated(old, new, MODEL.weights, labels, bucket)
+            print("Combined (checked-in)", evaluate(cases, MODEL.threshold).report())
+        grouped, changed = evaluate_grouping(old, new, cases)
+        print(
+            "Grouped (checked-in)",
+            grouped.report(),
+            f"changed lemmas vs checked-in pairs={changed}",
+        )
     _coverage(old, new, model)
     return model
 
