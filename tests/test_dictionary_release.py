@@ -67,7 +67,7 @@ class Writer:
         async with service.uow:
             await service.append(build.id, words)
         async with service.uow:
-            return await service.validate(build.id)
+            return await service.finish(build.id, expected_words=len(words))
 
 
 @pytest.fixture
@@ -171,11 +171,22 @@ async def test_grouped_facts_and_shared_morphology(writer: Writer) -> None:
     homonym = WordInput(
         identity=writer.prefix + "2", lemma="каса́", homonym="2", paradigms=(paradigm,)
     )
-    for item in (word, homonym):
-        async with service.uow:
-            await service.append(build.id, (item,))
     async with service.uow:
-        ready = await service.validate(build.id)
+        await service.append(build.id, (word,))
+    # Every source locator is present already. A stopped compiler must still
+    # leave the release unpublished until the second homonym is emitted.
+    with pytest.raises(InvalidReleaseError):
+        async with service.uow:
+            await service.validate(build.id)
+    with pytest.raises(InvalidReleaseError):
+        async with service.uow:
+            await service.finish(build.id, expected_words=2)
+    async with service.uow:
+        await service.append(build.id, (homonym,))
+    async with service.uow:
+        ready = await service.finish(build.id, expected_words=2)
+    async with service.uow:
+        assert await service.validate(build.id) == ready
     assert ready == ReleaseInfo(id=build.id, state="ready", word_count=2, form_count=2)
     async with service.uow:
         assert await service.begin(writer.manifest(*reversed(sources))) == ready
@@ -278,7 +289,7 @@ async def test_interruption_correction_deletion_and_rollback(writer: Writer) -> 
         await service.append(partial.id, (writer.word("a", "вясна́"),))
     with pytest.raises(InvalidReleaseError):
         async with service.uow:
-            await service.validate(partial.id)
+            await service.finish(partial.id, expected_words=1)
     with pytest.raises(InvalidReleaseError):
         async with service.uow:
             await service.activate(partial.id, expected=old.id)
@@ -359,12 +370,12 @@ async def test_duplicate_records_and_competing_builds(writer: Writer) -> None:
             async with service.uow:
                 await service.append(build.id, (duplicate,))
     async with service.uow:
-        ready = await service.validate(build.id)
+        ready = await service.finish(build.id, expected_words=1)
     async with service.uow:
         await service.append(competitor.id, (word,))
     with pytest.raises(InvalidReleaseError):
         async with service.uow:
-            await service.validate(competitor.id)
+            await service.finish(competitor.id, expected_words=1)
     async with service.uow:
         assert await service.begin(data) == ready
     async with service.uow:
@@ -401,7 +412,7 @@ async def test_bad_facts_and_missing_sources_are_rejected(writer: Writer) -> Non
         await service.append(build.id, (word, writer.word("b", "ле́та")))
     with pytest.raises(InvalidReleaseError):
         async with service.uow:
-            await service.validate(build.id)
+            await service.finish(build.id, expected_words=2)
 
 
 async def test_missing_persisted_forms_prevent_publication(writer: Writer) -> None:
@@ -432,7 +443,7 @@ async def test_missing_persisted_forms_prevent_publication(writer: Writer) -> No
         await session.execute(delete(models.WordForm).filter_by(release_id=build.id, position=2))
     with pytest.raises(InvalidReleaseError):
         async with service.uow:
-            await service.validate(build.id)
+            await service.finish(build.id, expected_words=1)
     async with service.uow:
         assert (await service.info(build.id)).state == "building"
         assert await service.active_id() == writer.initial

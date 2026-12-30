@@ -40,11 +40,26 @@ class DictionaryService:
         release.form_count += sum(len(p.forms) for word in words for p in word.paradigms)
         await repository.save_release(self.uow.session)
 
+    async def finish(self, release_id: UUID, *, expected_words: int) -> ReleaseInfo:
+        """Seal only at end of the compiler stream. Raise InvalidReleaseError on mismatch."""
+        release = await self._building(release_id)
+        if release.word_count != expected_words:
+            raise InvalidReleaseError("Word count differs from the completed stream")
+        await self._check_contents(release)
+        release.state = "ready"
+        await repository.save_release(self.uow.session)
+        return ReleaseInfo.model_validate(release, from_attributes=True)
+
     async def validate(self, release_id: UUID) -> ReleaseInfo:
-        """Seal a complete build or recheck it. Raise InvalidReleaseError on failure."""
-        release = await repository.get_release(self.uow.session, release_id, lock=True)
-        if release.state == "failed":
-            raise InvalidReleaseError("Build failed")
+        """Recheck sealed contents. Incomplete or invalid builds raise InvalidReleaseError."""
+        release = await repository.get_release(self.uow.session, release_id)
+        if release.state != "ready":
+            raise InvalidReleaseError("Compilation has not completed")
+        await self._check_contents(release)
+        return ReleaseInfo.model_validate(release, from_attributes=True)
+
+    async def _check_contents(self, release: Release) -> None:
+        release_id = release.id
         expected = await repository.source_counts(self.uow.session, release_id)
         if not expected or expected != await repository.record_counts(self.uow.session, release_id):
             raise InvalidReleaseError("Source counts do not match the manifest")
@@ -55,9 +70,6 @@ class DictionaryService:
             release.form_count,
         ):
             raise InvalidReleaseError("Stored words or forms do not match the build")
-        release.state = "ready"
-        await repository.save_release(self.uow.session)
-        return ReleaseInfo.model_validate(release, from_attributes=True)
 
     async def fail(self, release_id: UUID) -> None:
         """Abandon a build. Raise InvalidReleaseError if it is missing or already closed."""
