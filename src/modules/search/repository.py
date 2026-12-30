@@ -147,13 +147,24 @@ async def lookup(session: AsyncSession, release_id: UUID, data: WordQuery) -> Wo
             item.id,
         ),
     )
+    # Keep the primary list restricted to real readings when the input is
+    # also an inflection (мары is a member of the павозка synonym group).
+    readings = [item for item in ranked if item.matches[0].kind != "synonym"]
+    suggestions: list[str] = []
+    if not ranked:
+        suggestions = await _suggestions(session, release_id, key)
+    elif readings and len(readings) < len(ranked):
+        suggestions = list(
+            dict.fromkeys(item.lemma for item in ranked if item.matches[0].kind == "synonym")
+        )[:_SUGGESTION_LIMIT]
+        ranked = readings
     return WordPage(
         query=data.query,
         items=ranked[data.offset : data.offset + data.limit],
         total=len(ranked),
         limit=data.limit,
         offset=data.offset,
-        suggestions=[] if ranked else await _suggestions(session, release_id, key),
+        suggestions=suggestions,
     )
 
 

@@ -450,8 +450,9 @@ async def test_reverse_synonyms_keep_group_boundaries_and_uncertain_members(
     session.add(_form(release, other, "кірунак", "IP"))
     await session.flush()
     mixed = await repository.lookup(session, release, WordQuery(query="кіру́нак"))
-    assert [item.id for item in mixed.items] == [other, head]
-    assert mixed.items[1].matches[0].kind == "synonym"
+    assert [item.id for item in mixed.items] == [other]
+    assert mixed.total == 1
+    assert mixed.suggestions == ["пу́ць"]
 
     queries: list[str] = []
 
