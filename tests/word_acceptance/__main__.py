@@ -56,13 +56,18 @@ def check_page(case: Case, page: WordPage) -> list[str]:
             problems.append("missing prefix suggestion")
         return problems
 
+    if case.homonyms:
+        actual = tuple(item.homonym for item in page.items if item.homonym is not None)
+        if actual != case.homonyms:
+            problems.append("homonyms")
     ranks = []
-    for word in case.expected:
+    kinds = (case.kind,) * len(case.expected) if isinstance(case.kind, str) else case.kind
+    for word, kind in zip(case.expected, kinds, strict=True):
         key = accented_key if "\u0301" in word else lookup_key
         for rank, item in enumerate(page.items):
             if key(item.lemma) == key(word):
                 ranks.append(rank)
-                if not item.matches or item.matches[0].kind != case.kind:
+                if not item.matches or item.matches[0].kind != kind:
                     problems.append(f"wrong match for {word}")
                 break
         else:

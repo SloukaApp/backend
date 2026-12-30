@@ -5,9 +5,10 @@ from dataclasses import dataclass
 class Case:
     query: str
     expected: tuple[str, ...]
-    kind: str = "lemma"
+    kind: str | tuple[str, ...] = "lemma"
     sources: tuple[str, ...] = ()
     old_top3: tuple[str, ...] | None = None
+    homonyms: tuple[str, ...] = ()
 
 
 LEMMAS = (
@@ -24,14 +25,19 @@ CASES = (
         ("grammardb", "tsbm", "tsblm2022"),
         ("выжля́тнік", "псяр", "псяр"),
     ),
-    Case("мары", ("ма́ра", "мары́ць"), "form"),
-    Case("ма́ры", ("ма́ра", "мары́ць"), "form"),
-    Case("мары́", ("мары́ць", "ма́ра"), "form"),
+    Case("мары", ("мара́", "ма́ра", "мары́ць"), "form"),
+    Case("ма́ры", ("ма́ра", "мара́", "мары́ць"), "form"),
+    Case("мары́", ("мара́", "мары́ць", "ма́ра"), "form"),
     Case("слова", ("сло́ва",), old_top3=("сло́ва", "сло́ва", "сло́ўны")),
     Case("сло́ва", ("сло́ва",)),
-    Case("каса", ("каса",), old_top3=("каса́", "каса́", "каса́")),
+    Case(
+        "каса",
+        ("ка́са", "каса́"),
+        old_top3=("каса́", "каса́", "каса́"),
+        homonyms=("1", "2", "3", "4"),
+    ),
     Case("каса́", ("каса́", "ка́са")),
-    Case("косы", ("каса́",), "form"),
+    Case("косы", ("ко́сы", "касы́", "каса́"), ("lemma", "variant", "form")),
     Case("пёс", ("саба́ка",), "synonym", ("klyshka",)),
     Case("смартфонамі", ("смартфон",), "form", ("grammardb",)),
     Case("аб’ект", ("аб'ект",)),
@@ -40,6 +46,6 @@ CASES = (
     Case("неіснуючаесловаслоўка", (), old_top3=()),
     Case("добры дзень", ()),
     Case("хлеба", ("хлеб",), "form"),
-    Case("мая", ("май", "мой"), "form"),
+    Case("мая", ("ма́я", "май", "мой"), ("lemma", "form", "form")),
     *(Case(word, (word,)) for word in LEMMAS.split()),
 )

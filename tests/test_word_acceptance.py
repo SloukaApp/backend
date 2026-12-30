@@ -39,6 +39,26 @@ def test_sample_checks_misses_order_and_stress() -> None:
     assert probe.check_page(cases[page.query], page) == []
 
 
+def test_mixed_readings_and_homonyms_are_checked_separately() -> None:
+    case = Case("косы", ("ко́сы", "каса́"), ("lemma", "form"), homonyms=("1", "2"))
+    page = word_page(query=case.query)
+    first = page.items[0]
+    first.lemma = "ко́сы"
+    first.homonym = None
+    for number in case.homonyms:
+        item = first.model_copy(deep=True)
+        item.id = uuid7()
+        item.lemma = "каса́"
+        item.homonym = number
+        item.matches = [item.matches[1]]
+        page.items.append(item)
+    page.total = len(page.items)
+    assert probe.check_page(case, page) == []
+    page.items[1].matches[0].kind = "variant"
+    page.items[2].homonym = "1"
+    assert probe.check_page(case, page) == ["homonyms", "wrong match for каса́"]
+
+
 def test_two_passes_share_one_card_and_check_sources(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
