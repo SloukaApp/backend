@@ -73,12 +73,17 @@ jobs:
       - name: Mypy
         run: uv run --no-sync mypy --strict src
 
-      - name: Verify migration round trip and schema consistency
+      - name: Verify migration round trips and schema consistency
         env:
           DB__DSN: postgresql+asyncpg://slouka_ci:ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/slouka_migrations
         run: |
           uv run --no-sync alembic upgrade head
           uv run --no-sync alembic downgrade -1
+          uv run --no-sync alembic upgrade head
+          uv run --no-sync alembic check
+
+          # Roll back to the revision before the unified dictionary schema.
+          uv run --no-sync alembic downgrade 20261213_01
           uv run --no-sync alembic upgrade head
           uv run --no-sync alembic check
 
