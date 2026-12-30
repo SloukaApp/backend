@@ -1,4 +1,5 @@
-from typing import Annotated
+from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, Field
 
@@ -86,3 +87,100 @@ class DictionaryResult[EntryType: DictionaryEntry](BaseModel):
 SearchResult = DictionaryResult[SearchEntry]
 TranslateResult = DictionaryResult[TranslateEntry]
 SynonymsResult = DictionaryResult[SynonymsEntry]
+
+
+class WordQuery(BaseModel):
+    query: SearchQuery
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=2147483647)
+
+
+class Reading(BaseModel):
+    kind: Literal["lemma", "variant", "form"]
+    spelling: str
+    tag: str | None = None
+    features: dict[str, str] = Field(default_factory=dict)
+
+
+class WordSummary(BaseModel):
+    id: UUID
+    lemma: str
+    homonym: str | None
+    part_of_speech: str | None
+    preview: str | None
+    matches: list[Reading]
+
+
+class WordPage(BaseModel):
+    query: str
+    items: list[WordSummary]
+    total: int
+    limit: int
+    offset: int
+    suggestions: list[str]
+
+
+class WordSource(BaseModel):
+    source: str
+    version: str
+    attribution: str
+    locator: str
+    lemma: str
+    homonym: str | None
+    grammar: str | None
+    part_of_speech: str | None
+    tag: str | None
+    features: dict[str, str]
+    labels: list[str]
+    phrases: list[str]
+    related: list[str]
+
+
+class WordFormResult(BaseModel):
+    spelling: str
+    tag: str
+    variant: str
+    kind: str | None
+    features: dict[str, str]
+    locator: str
+
+
+class WordDefinition(BaseModel):
+    source: str
+    locator: str
+    text: str
+    number: str | None
+    labels: list[str]
+    notes: list[str]
+    examples: list[DefinitionExample]
+    reference: str | None
+    reference_number: str | None
+
+
+class WordSense(BaseModel):
+    number: int
+    definitions: list[WordDefinition]
+
+
+class SynonymResult(BaseModel):
+    spelling: str
+    label: str | None
+    word_id: UUID | None
+
+
+class SynonymGroup(BaseModel):
+    source: str
+    locator: str
+    members: list[SynonymResult]
+
+
+class WordDetail(BaseModel):
+    id: UUID
+    lemma: str
+    homonym: str | None
+    part_of_speech: str | None
+    sources: list[WordSource]
+    spellings: list[str]
+    forms: list[WordFormResult]
+    senses: list[WordSense]
+    synonyms: list[SynonymGroup]

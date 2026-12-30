@@ -1,5 +1,7 @@
 """Structured facts common to the offline compiler and the dictionary writer."""
 
+from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -71,3 +73,23 @@ class WordInput(Fact):
     articles: tuple[Article, ...] = ()
     # One row per article, one index per definition, in input order.
     sense_indices: tuple[tuple[int, ...], ...] = ()
+
+
+class SourceInput(Fact):
+    code: str
+    version: str
+    checksum: str
+    attribution: str
+    record_count: int
+
+
+class ReleaseInput(Fact):
+    compiler_version: str
+    sources: tuple[SourceInput, ...]
+
+
+class ReleaseInfo(Fact):
+    id: UUID
+    state: str
+    word_count: int
+    form_count: int

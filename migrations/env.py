@@ -10,6 +10,7 @@ from src.core.config import DatabaseSettings
 from src.core.db import BaseModel
 from src.modules.auth import models as auth_models
 from src.modules.decks import models as decks_models
+from src.modules.dictionaries import models as dictionary_models
 from src.modules.practice import models as practice_models
 from src.modules.users import models as users_models
 
@@ -18,7 +19,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-registered_models = (users_models, auth_models, decks_models, practice_models)
+registered_models = (users_models, auth_models, decks_models, practice_models, dictionary_models)
 target_metadata = BaseModel.metadata
 
 db_settings = DatabaseSettings()  # pyright: ignore[reportCallIssue]

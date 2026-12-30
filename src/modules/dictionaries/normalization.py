@@ -2,7 +2,7 @@
 
 import unicodedata
 
-_APOSTROPHES = str.maketrans({c: "'" for c in "’‘ʼ`＇‛ʹ´"})
+_APOSTROPHES = str.maketrans(dict.fromkeys("’‘ʼ`＇‛ʹ´", "'"))
 
 
 def accented_key(text: str) -> str:
