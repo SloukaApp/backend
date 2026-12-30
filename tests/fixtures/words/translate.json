@@ -1,0 +1,27 @@
+{
+  "query": "коса",
+  "items": [
+    {
+      "word": "коса́",
+      "source": {
+        "dictionary_id": "rbs10",
+        "dictionary_name": "Руска-беларускі слоўнік",
+        "article_id": "example-1"
+      },
+      "alternative_words": [],
+      "homonym": "II",
+      "grammar": "ж.",
+      "phrases": [],
+      "translations": [
+        {"number": 1, "text": "каса́", "examples": ["острая коса — вострая каса"]}
+      ]
+    }
+  ],
+  "suggestions": [],
+  "pagination": {
+    "requested_page": 1,
+    "upstream_current": 1,
+    "upstream_total": 1,
+    "upstream_relation": "eq"
+  }
+}

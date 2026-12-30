@@ -1,0 +1,119 @@
+{
+  "id": "019b0000-0000-7000-8000-000000000002",
+  "lemma": "каса́",
+  "homonym": "II",
+  "part_of_speech": "NOUN",
+  "sources": [
+    {
+      "source": "tsbm",
+      "version": "demo",
+      "attribution": "Навучальны прыклад А",
+      "locator": "demo-1",
+      "lemma": "каса́",
+      "homonym": "II",
+      "grammar": "ж.",
+      "part_of_speech": "NOUN",
+      "tag": null,
+      "features": {},
+      "labels": [],
+      "phrases": ["Вастрыць касу."],
+      "related": ["касе́ц"]
+    },
+    {
+      "source": "tsblm2022",
+      "version": "demo",
+      "attribution": "Навучальны прыклад Б",
+      "locator": "demo-2",
+      "lemma": "каса́",
+      "homonym": "II",
+      "grammar": "ж.",
+      "part_of_speech": "NOUN",
+      "tag": null,
+      "features": {},
+      "labels": [],
+      "phrases": [],
+      "related": []
+    },
+    {
+      "source": "grammardb",
+      "version": "demo",
+      "attribution": "Навучальныя формы",
+      "locator": "101",
+      "lemma": "каса́",
+      "homonym": null,
+      "grammar": null,
+      "part_of_speech": "NOUN",
+      "tag": "NCIINF2",
+      "features": {
+        "noun_type": "common",
+        "animacy": "inanimate",
+        "personal": "no",
+        "abbreviation": "none",
+        "gender": "feminine",
+        "declension": "second"
+      },
+      "labels": [],
+      "phrases": [],
+      "related": []
+    }
+  ],
+  "spellings": [],
+  "forms": [
+    {
+      "spelling": "каса́",
+      "tag": "NS",
+      "variant": "a",
+      "kind": null,
+      "features": {
+        "noun_type": "common",
+        "animacy": "inanimate",
+        "personal": "no",
+        "abbreviation": "none",
+        "gender": "feminine",
+        "declension": "second",
+        "case": "nominative",
+        "number": "singular"
+      },
+      "locator": "101"
+    }
+  ],
+  "senses": [
+    {
+      "number": 1,
+      "definitions": [
+        {
+          "source": "tsbm",
+          "locator": "demo-1",
+          "text": "Ручная прылада для касьбы.",
+          "number": "1",
+          "labels": [],
+          "notes": [],
+          "examples": [{"text": "Касу пакінулі ў хляве.", "citation": null}],
+          "reference": null,
+          "reference_number": null
+        },
+        {
+          "source": "tsblm2022",
+          "locator": "demo-2",
+          "text": "Прылада з доўгім лязом для скошвання травы.",
+          "number": null,
+          "labels": [],
+          "notes": [],
+          "examples": [],
+          "reference": null,
+          "reference_number": null
+        }
+      ]
+    }
+  ],
+  "synonyms": [
+    {
+      "source": "klyshka",
+      "locator": "demo-3",
+      "members": [
+        {"spelling": "літо́ўка", "label": "абл.", "word_id": "019b0000-0000-7000-8000-000000000004"},
+        {"spelling": "каса́", "label": null, "word_id": null}
+      ]
+    }
+  ]
+}
