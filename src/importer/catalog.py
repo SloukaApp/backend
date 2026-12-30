@@ -19,7 +19,7 @@ _MAVEN = (
 # Manual revision covers adapter, normalization, linking and classifier feature changes.
 # Different trained weights or thresholds always produce distinct release fingerprints.
 _MODEL_DIGEST = hashlib.sha256(json.dumps(MODEL).encode()).hexdigest()
-COMPILER_VERSION = f"1/model-{_MODEL_DIGEST}"
+COMPILER_VERSION = f"2/model-{_MODEL_DIGEST}"
 
 
 @dataclass(frozen=True)

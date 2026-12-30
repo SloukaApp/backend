@@ -38,6 +38,35 @@ def test_normalization_keeps_the_dto_and_belarusian_distinctions() -> None:
     assert first.definitions[0].text == "Аб’е́кт увагі."
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Тэмпература −10 °С.", "Тэмпература +10 °С."),
+        ("Тэмпература -10 °С.", "Тэмпература 10 °С."),
+        ("Тэмпература +10 °С.", "Тэмпература 10 °С."),
+        ("Даўжыня 1,5 м.", "Даўжыня 1/5 м."),
+        ("Даўжыня 1.5 м.", "Даўжыня 1 5 м."),
+        ("Даўжыня 1 / 5 м.", "Даўжыня 1 / 2 м."),
+        ("Павелічэнне на 10 %.", "Павелічэнне на 10."),
+        ("Шырыня праезду каля ½ м.", "Шырыня праезду каля ¼ м."),
+    ],
+)
+def test_numeric_differences_prevent_alignment(first: str, second: str) -> None:
+    assert align_senses((article("a", first), article("b", second))) == ((1,), (2,))
+
+
+def test_numeric_matches_survive_typography_and_competing_values() -> None:
+    old = article("a", "Тэмпература −10 °С.", "Тэмпература +10 °С.", "1,5 м.", "1/5 м.")
+    new = article("b", "1 / 5 м", "ТЭМПЕРАТУРА -10 °С", "1,5  м", "Тэмпература +10 °С.")
+    assert align_senses((old, new)) == ((1, 2, 3, 4), (4, 1, 3, 2))
+
+
+def test_only_a_slash_between_numbers_belongs_to_the_primary_sense() -> None:
+    old = article("a", "Адлегласць / 1,5 м.", "Доля 1⁄5 / у знач. наз.")
+    new = article("b", "Адлегласць.", "Доля 1 / 5.")
+    assert align_senses((old, new)) == ((1, 2), (1, 2))
+
+
 def test_reference_sense_number_and_homonym_ordinal_are_independent() -> None:
     def reference(sense: int, homonym: str | None) -> Definition:
         return Definition(
