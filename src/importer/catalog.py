@@ -1,12 +1,14 @@
 """Pinned input manifest. Only the explicit fetch command needs network access."""
 
 import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import httpx
 
+from src.importer.matching.classifier import MODEL
 from src.modules.dictionaries.dto import ReleaseInput, SourceInput
 
 SLOUNIKI = "91ca19a768eacbe6a96c976bfbb9e6d53f826b61"
@@ -14,7 +16,10 @@ _RAW = f"https://raw.githubusercontent.com/verbumby/slouniki/{SLOUNIKI}"
 _MAVEN = (
     "https://repo.maven.apache.org/maven2/io/github/belarus/linguistics.grammardb.data.assembly"
 )
-COMPILER_VERSION = "1"
+# Manual revision covers adapter, normalization, linking and classifier feature changes.
+# Different trained weights or thresholds always produce distinct release fingerprints.
+_MODEL_DIGEST = hashlib.sha256(json.dumps(MODEL).encode()).hexdigest()
+COMPILER_VERSION = f"1/model-{_MODEL_DIGEST}"
 
 
 @dataclass(frozen=True)

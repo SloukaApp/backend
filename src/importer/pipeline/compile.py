@@ -17,7 +17,7 @@ from src.modules.dictionaries.normalization import lookup_key
 
 
 def _ordered[T: (Article, Paradigm)](
-    items: Iterable[T], model: type[T], directory: Path, chunk_size: int = 6000
+    items: Iterable[T], model: type[T], directory: Path, chunk_size: int = 3000
 ) -> Generator[T]:
     # All streams are local, private and temporary. Retain file order within a key.
     paths: list[Path] = []
