@@ -1,6 +1,9 @@
 import asyncio
-from collections.abc import AsyncIterator
+import hashlib
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
+from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid7
 
 import httpx
@@ -13,6 +16,8 @@ from src import main
 from src.core.config import RedisConfig, Settings, get_settings
 from src.core.db import build_engine, build_session_factory
 from src.core.uow import UnitOfWork
+from src.importer import catalog
+from src.importer.pipeline import release
 from src.modules.auth.dependencies import get_confirmed_user
 from src.modules.dictionaries import models
 from src.modules.dictionaries.dto import (
@@ -274,6 +279,56 @@ async def test_grouped_facts_and_shared_morphology(writer: Writer) -> None:
             (1, "пляцёнка", "пляцёнка", None),
             (2, "пасма", "пасма", None),
         ]
+
+
+async def test_ensure_builds_once_and_reuses_verified_releases_across_deploys(
+    writer: Writer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = writer.service()
+    asset = catalog.Asset("test", hashlib.sha256(b"test").hexdigest(), "https://example.org/test")
+    source = catalog.Source("tsbm", "1", "test", 1, asset)
+    monkeypatch.setattr(catalog, "SOURCES", (source,))
+    monkeypatch.setattr(catalog, "COMPILER_VERSION", writer.prefix)
+    downloads: list[Path] = []
+
+    def download(root: Path) -> None:
+        downloads.append(root)
+        (root / asset.name).write_bytes(b"test")
+
+    def words(_root: Path) -> Iterator[WordInput]:
+        yield writer.word("1", "зіма́")
+
+    monkeypatch.setattr(release, "fetch", download)
+    monkeypatch.setattr(release, "compile_words", words)
+    probe = AsyncMock()
+    monkeypatch.setattr(release, "check_lookup", probe)
+    first = await release.ensure(service.uow, service)
+    assert first.state == "ready"
+    assert len(downloads) == 1
+    assert not downloads[0].exists()
+    async with service.uow:
+        assert await service.active_id() == first.id
+
+    monkeypatch.setattr(catalog, "COMPILER_VERSION", writer.prefix + "-new-model")
+    probe.side_effect = InvalidReleaseError("probe failed")
+    with pytest.raises(InvalidReleaseError, match="probe failed"):
+        await release.ensure(service.uow, service)
+    async with service.uow:
+        assert await service.active_id() == first.id
+        second = await service.find_ready(catalog.pinned_manifest())
+    assert second is not None
+    assert second.id != first.id
+    assert len(downloads) == 2
+
+    probe.side_effect = None
+    assert await release.ensure(service.uow, service) == second
+    async with service.uow:
+        assert await service.active_id() == second.id
+    monkeypatch.setattr(catalog, "COMPILER_VERSION", writer.prefix)
+    assert await release.ensure(service.uow, service) == first
+    async with service.uow:
+        assert await service.active_id() == first.id
+    assert len(downloads) == 2
 
 
 async def test_interruption_correction_deletion_and_rollback(writer: Writer) -> None:

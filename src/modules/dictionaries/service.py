@@ -14,6 +14,13 @@ class DictionaryService:
     def __init__(self, uow: UnitOfWork) -> None:
         self.uow = uow
 
+    async def find_ready(self, data: ReleaseInput) -> ReleaseInfo | None:
+        """Find an already validated build. Invalid manifests raise InvalidReleaseError."""
+        release = await repository.find_ready(self.uow.session, domain.fingerprint(data))
+        if release is None:
+            return None
+        return ReleaseInfo.model_validate(release, from_attributes=True)
+
     async def begin(self, data: ReleaseInput) -> ReleaseInfo:
         """Reuse a ready build or start a new one. Invalid manifests raise InvalidReleaseError."""
         fingerprint = domain.fingerprint(data)

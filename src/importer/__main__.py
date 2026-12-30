@@ -14,7 +14,7 @@ from src.core.config import DatabaseSettings
 from src.core.db import build_engine, build_session_factory
 from src.core.uow import UnitOfWork
 from src.importer.catalog import fetch
-from src.importer.pipeline.release import build, check_lookup, publish
+from src.importer.pipeline.release import build, check_lookup, ensure, publish
 from src.modules.dictionaries.errors import InvalidReleaseError
 from src.modules.dictionaries.service import DictionaryService
 
@@ -33,6 +33,7 @@ def arguments() -> argparse.ArgumentParser:
     ):
         command = actions.add_parser(action, help=description)
         command.add_argument("--root", type=Path, default=Path("var/dictionary"))
+    actions.add_parser("ensure", help="activate the pinned release, downloading only if missing")
     actions.add_parser("status", help="show the active release")
     for action in ("validate", "activate", "rollback"):
         command = actions.add_parser(action)
@@ -55,6 +56,8 @@ async def run(args: argparse.Namespace) -> str:
     try:
         uow = UnitOfWork(build_session_factory(engine))
         service = DictionaryService(uow)
+        if args.command == "ensure":
+            return (await ensure(uow, service)).model_dump_json()
         if args.command == "build":
             return (await build(args.root, uow, service)).model_dump_json()
         if args.command == "validate":

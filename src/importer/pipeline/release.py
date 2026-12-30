@@ -4,16 +4,36 @@ from asyncio import CancelledError
 from contextlib import closing
 from itertools import batched
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from src.core.uow import UnitOfWork
-from src.importer.catalog import manifest
+from src.importer.catalog import fetch, manifest, pinned_manifest
 from src.importer.pipeline.compile import compile_words
 from src.modules.dictionaries.dto import ReleaseInfo
 from src.modules.dictionaries.errors import InvalidReleaseError
 from src.modules.dictionaries.service import DictionaryService
 from src.modules.search.dto import WordQuery
 from src.modules.search.service import ReleasePreviewService
+
+
+async def ensure(uow: UnitOfWork, service: DictionaryService) -> ReleaseInfo:
+    """Deploy the image's dictionary, downloading inputs only for a missing build."""
+    async with uow:
+        current = await service.active_id()
+        ready = await service.find_ready(pinned_manifest())
+
+    if ready is None:
+        with TemporaryDirectory(prefix="slouka-inputs-") as directory:
+            root = Path(directory)
+            fetch(root)
+            ready = await build(root, uow, service)
+
+    if ready.id == current:
+        await check_lookup(uow, ready.id)
+    else:
+        await publish(uow, service, ready.id, current)
+    return ready
 
 
 async def build(root: Path, uow: UnitOfWork, service: DictionaryService) -> ReleaseInfo:

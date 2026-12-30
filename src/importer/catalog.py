@@ -140,10 +140,15 @@ def fetch(root: Path) -> None:
                 asset.fetch(root, client)
 
 
+def pinned_manifest() -> ReleaseInput:
+    """Describe the inputs expected by this image without accessing any files."""
+    return ReleaseInput(
+        compiler_version=COMPILER_VERSION, sources=tuple(source.manifest() for source in SOURCES)
+    )
+
+
 def manifest(root: Path) -> ReleaseInput:
     for source in SOURCES:
         for asset in source.assets:
             asset.verify(root / asset.name)
-    return ReleaseInput(
-        compiler_version=COMPILER_VERSION, sources=tuple(source.manifest() for source in SOURCES)
-    )
+    return pinned_manifest()

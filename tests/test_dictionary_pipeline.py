@@ -6,6 +6,7 @@ from uuid import uuid7
 import pytest
 
 from src.core.uow import UnitOfWork
+from src.importer.catalog import pinned_manifest
 from src.importer.pipeline import release
 from src.importer.pipeline.compile import _ordered
 from src.modules.dictionaries.dto import Article, ReleaseInfo, ReleaseInput, WordInput
@@ -60,6 +61,45 @@ async def test_repeat_build_skips_parsing_and_writes(
     service.begin.return_value = head.model_copy(update={"state": "ready"})
     assert (await release.build(tmp_path, uow, service)).id == head.id
     service.append.assert_not_awaited()
+    service.activate.assert_not_awaited()
+
+
+async def test_ensure_checks_an_active_release_without_fetching_or_writing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uow, service, head = _import(monkeypatch)
+    ready = head.model_copy(update={"state": "ready"})
+    service.active_id.return_value = ready.id
+    service.find_ready.return_value = ready
+    monkeypatch.setattr(release, "fetch", lambda _root: pytest.fail("unexpected download"))
+    probe = AsyncMock()
+    monkeypatch.setattr(release, "check_lookup", probe)
+
+    assert await release.ensure(uow, service) == ready
+    service.find_ready.assert_awaited_once_with(pinned_manifest())
+    probe.assert_awaited_once_with(uow, ready.id)
+    service.begin.assert_not_awaited()
+    service.activate.assert_not_awaited()
+
+
+async def test_ensure_rejects_a_broken_download_before_starting_a_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uow, service, _ = _import(monkeypatch)
+    service.active_id.return_value = uuid7()
+    service.find_ready.return_value = None
+    paths: list[Path] = []
+
+    def failed_fetch(root: Path) -> None:
+        paths.append(root)
+        (root / "partial").write_bytes(b"partial")
+        raise ValueError("Checksum mismatch")
+
+    monkeypatch.setattr(release, "fetch", failed_fetch)
+    with pytest.raises(ValueError, match="Checksum mismatch"):
+        await release.ensure(uow, service)
+    assert not paths[0].exists()
+    service.begin.assert_not_awaited()
     service.activate.assert_not_awaited()
 
 
