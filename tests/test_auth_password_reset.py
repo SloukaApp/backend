@@ -16,7 +16,7 @@ from taskiq.exceptions import SendTaskError
 from taskiq.kicker import AsyncKicker
 
 from src import main
-from src.core.config import Settings, get_settings
+from src.core.config import Settings
 from src.core.uow import UnitOfWork
 from src.modules.auth.models import Device, PasswordReset, RefreshToken
 from src.modules.auth.schemas import TokenResponse
@@ -94,7 +94,6 @@ async def reset_api(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ResetAPI]:
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     app = main.create_app()
-    app.dependency_overrides[get_settings] = lambda: settings
     confirmed_email = f"reset-confirmed-{uuid7()}@example.test"
     unconfirmed_email = f"reset-unconfirmed-{uuid7()}@example.test"
     deliveries: list[UUID] = []

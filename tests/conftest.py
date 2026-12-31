@@ -18,7 +18,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import delete
 
 from src import main
-from src.core.config import LogfireConfig, RedisConfig, Settings, get_settings
+from src.core.config import LogfireConfig, RedisConfig, Settings
 from src.core.redis import build_redis
 from src.core.uow import UnitOfWork
 from src.modules.auth.domain import encode_access
@@ -108,11 +108,8 @@ def traced_settings(
 
 
 @asynccontextmanager
-async def _app(
-    decks_settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> AsyncGenerator[FastAPI]:
+async def _app(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[FastAPI]:
     app = main.create_app()
-    app.dependency_overrides[get_settings] = lambda: decks_settings
     async with app.router.lifespan_context(app):
         monkeypatch.setattr(app.state.redis, "eval", AsyncMock(return_value=0))
         yield app
@@ -122,7 +119,7 @@ async def _app(
 async def telemetry_app(
     traced_settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[FastAPI]:
-    async with _app(traced_settings, monkeypatch) as app:
+    async with _app(monkeypatch) as app:
         yield app
 
 
@@ -150,7 +147,7 @@ async def decks_api(
     decks_settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[DecksAPI]:
     async with (
-        _app(decks_settings, monkeypatch) as app,
+        _app(monkeypatch) as app,
         _client(app) as client,
         _api(app, client, decks_settings) as api,
     ):

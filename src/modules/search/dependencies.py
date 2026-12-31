@@ -35,7 +35,7 @@ async def map_word_database_errors() -> AsyncIterator[None]:
         raise SearchUnavailableError() from exc
 
 
-def get_search_cache(redis: RedisDep, settings: SettingsDep) -> RedisSearchCache:
+async def get_search_cache(redis: RedisDep, settings: SettingsDep) -> RedisSearchCache:
     return RedisSearchCache(
         redis, key_prefix=settings.redis.key_prefix, ttl_seconds=settings.cache.ttl_days * 86400
     )
@@ -51,7 +51,7 @@ async def get_search_service(uow: UoWDep, cache: SearchCacheDep) -> AsyncIterato
     await service.cache_result()
 
 
-def get_translation_service(
+async def get_translation_service(
     request: Request, cache: SearchCacheDep, settings: SettingsDep
 ) -> TranslationService:
     return TranslationService(

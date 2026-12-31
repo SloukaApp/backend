@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from src.core import http_errors as core_http
-from src.core.config import API_V1_PREFIX, get_settings
+from src.core.config import API_V1_PREFIX, Settings, get_settings
 from src.core.db import build_engine, build_session_factory
 from src.core.logging import LogEvent, setup_logging
 from src.core.middleware.error_handling import ErrorHandlingMiddleware
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    settings = get_settings()
+    settings: Settings = app.state.settings
     async with AsyncExitStack() as cleanup:
         redis = build_redis(settings.redis)
         _ = cleanup.push_async_callback(redis.aclose)
@@ -100,6 +100,8 @@ def create_app() -> FastAPI:
             **users_http.EXCEPTION_HANDLERS,
         },
     )
+
+    app.state.settings = settings
 
     # The last middleware added runs first on incoming requests.
     app.add_middleware(

@@ -13,7 +13,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src import main
-from src.core.config import Settings, get_settings
+from src.core.config import Settings
 from src.core.uow import UnitOfWork
 from src.modules.auth import repository
 from src.modules.auth.dependencies import check_login
@@ -47,7 +47,6 @@ async def password_api(
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     app = main.create_app()
-    app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[check_login] = lambda: None
     email = f"password-test-{uuid7()}@example.test"
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)

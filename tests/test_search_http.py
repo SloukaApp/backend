@@ -19,7 +19,6 @@ from src.core.config import (
     RedisConfig,
     Settings,
     VerbumConfig,
-    get_settings,
 )
 from src.modules.auth.dependencies import get_current_user
 from src.modules.auth.errors import InvalidAccessError
@@ -124,7 +123,6 @@ async def dictionary_api_context(
         return account
 
     app.dependency_overrides[get_current_user] = current_user
-    app.dependency_overrides[get_settings] = lambda: settings
     upstream = VerbumDouble()
     app.state.redis = redis
     if session_factory is not None:

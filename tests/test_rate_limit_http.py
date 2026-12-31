@@ -9,7 +9,7 @@ from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from src import main
-from src.core.config import AppConfig, RateLimitConfig, RedisConfig, Settings, get_settings
+from src.core.config import AppConfig, RateLimitConfig, RedisConfig, Settings
 from src.core.dependencies import get_uow
 from src.core.redis import build_redis
 from src.modules.auth.dependencies import get_auth_service
@@ -49,7 +49,6 @@ async def api(
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     app = main.create_app()
-    app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_uow] = lambda: AsyncMock()
     auth = SimpleNamespace(
         login=AsyncMock(side_effect=InvalidAccessError),

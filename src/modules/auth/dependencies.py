@@ -3,7 +3,7 @@ from typing import Annotated, cast
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from src.core.dependencies import RedisDep, SettingsDep, UoWDep, get_client_ip
+from src.core.dependencies import ClientIPDep, RedisDep, SettingsDep, UoWDep
 from src.core.rate_limit import RateLimiter
 from src.core.telemetry import stage
 from src.modules.auth.adapters import ConfirmationQueue, PasswordResetQueue
@@ -23,14 +23,11 @@ from src.modules.users.dto import UserState
 bearer = HTTPBearer(auto_error=False)
 
 
-def get_rate_limits(redis: RedisDep, settings: SettingsDep) -> AuthRateLimits:
+async def get_rate_limits(redis: RedisDep, settings: SettingsDep) -> AuthRateLimits:
     return AuthRateLimits(RateLimiter(redis, settings.redis.key_prefix), settings.rate_limit)
 
 
 RateLimitsDep = Annotated[AuthRateLimits, Depends(get_rate_limits)]
-
-
-ClientIPDep = Annotated[str, Depends(get_client_ip)]
 
 
 async def check_confirmation(data: ConfirmationRequest, limits: RateLimitsDep) -> None:
@@ -45,7 +42,7 @@ async def check_password_reset(data: PasswordResetConfirm, limits: RateLimitsDep
     await limits.password_reset(data.email)
 
 
-def get_auth_service(
+async def get_auth_service(
     uow: UoWDep,
     users: UsersServiceDep,
     settings: SettingsDep,
@@ -56,14 +53,14 @@ def get_auth_service(
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 
 
-def get_confirmation_queue(request: Request) -> ConfirmationQueue:
+async def get_confirmation_queue(request: Request) -> ConfirmationQueue:
     return cast(ConfirmationQueue, request.app.state.confirmation_queue)
 
 
 ConfirmationQueueDep = Annotated[ConfirmationQueue, Depends(get_confirmation_queue)]
 
 
-def get_password_reset_queue(request: Request) -> PasswordResetQueue:
+async def get_password_reset_queue(request: Request) -> PasswordResetQueue:
     return cast(PasswordResetQueue, request.app.state.password_reset_queue)
 
 

@@ -7,7 +7,7 @@ from src.modules.decks.dependencies import DecksServiceDep
 from src.modules.practice.service import PracticeService
 
 
-def get_practice_service(uow: UoWDep, decks: DecksServiceDep) -> PracticeService:
+async def get_practice_service(uow: UoWDep, decks: DecksServiceDep) -> PracticeService:
     return PracticeService(uow, decks)
 
 

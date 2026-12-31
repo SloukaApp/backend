@@ -27,7 +27,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from src import main
-from src.core.config import LogfireConfig, PostgresConfig, RedisConfig, Settings, get_settings
+from src.core.config import LogfireConfig, PostgresConfig, RedisConfig, Settings
 from src.core.dependencies import get_uow
 from src.core.request_context import current_request_id
 from src.core.telemetry import runtime, stage
@@ -114,7 +114,6 @@ async def app(
 ) -> AsyncIterator[FastAPI]:
     monkeypatch.setattr(logfire, "configure", local_export(logfire.configure, spans, reader))
     application = main.create_app()
-    application.dependency_overrides[get_settings] = lambda: settings
     application.dependency_overrides[get_uow] = lambda: AsyncMock()
     auth = SimpleNamespace(
         authenticate=AsyncMock(side_effect=InvalidAccessError),

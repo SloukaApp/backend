@@ -14,7 +14,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src import main
-from src.core.config import RedisConfig, Settings, get_settings
+from src.core.config import RedisConfig, Settings
 from src.core.db import build_engine, build_session_factory
 from src.core.uow import UnitOfWork
 from src.importer import catalog
@@ -515,7 +515,6 @@ async def test_http_cache_follows_activation_and_rollback(
     app = main.create_app()
     app.state.session_factory = writer.sessions
     app.state.redis = redis
-    app.dependency_overrides[get_settings] = lambda: decks_settings
     account = SimpleNamespace(id=uuid7())
     app.dependency_overrides[get_confirmed_user] = lambda: account
 

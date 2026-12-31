@@ -6,7 +6,7 @@ from src.core.dependencies import UoWDep
 from src.modules.stats.service import StatsService
 
 
-def get_stats_service(uow: UoWDep) -> StatsService:
+async def get_stats_service(uow: UoWDep) -> StatsService:
     return StatsService(uow)
 
 

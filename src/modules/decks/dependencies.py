@@ -6,7 +6,7 @@ from src.core.dependencies import UoWDep
 from src.modules.decks.service import DecksService
 
 
-def get_decks_service(uow: UoWDep) -> DecksService:
+async def get_decks_service(uow: UoWDep) -> DecksService:
     return DecksService(uow)
 
 
