@@ -314,7 +314,8 @@ compose ps backend worker
 Перезапустите API.
 
 На [дашборде Logfire](https://logfire-eu.pydantic.dev/mark-cesium/slouka/dashboards/slouka-backend-http)
-выберите окружение из `APP__ENV` — `development` (по умолчанию), `sandbox` или `production`.
+показан API в `production`. Для локальных проверок в SQL Workbench отфильтруйте
+`deployment_environment` по значению `APP__ENV` (по умолчанию `development`).
 По заголовку ответа `X-Request-ID` можно найти запрос в логах по полю `request_id`
 и сохранённую трассу в Logfire по `trace_id`.
 
@@ -343,7 +344,49 @@ compose ps backend worker
 
 | Метрика | Интерпретация |
 | --- | --- |
+| `slouka.event_loop.lag` | Опоздание таймера asyncio с интервалом 50 мс в процессе API. |
+| `slouka.redis.client.duration` | Время операций `EVAL`, `GET`, `SET` и `pool.acquire` в HTTP-запросе. Поля `operation` и `outcome` разделяют успех, таймаут, отмену и ошибку. |
+| `slouka.redis.server.spike` | Пиковая задержка за секунду для каждого типа события Redis выше заданного порога или на его границе. |
+| `slouka.redis.server.polls` | Число опросов истории Redis с результатом `ok` или `error`. |
+| `slouka.db.queries` | Число вызовов курсора на HTTP-запрос с SQL, включая авторизацию и неудачные вызовы. Группировка по методу, шаблону маршрута и, при наличии, `cache.outcome`. |
+| `slouka.db.duration` | Суммарное время этих вызовов курсора за запрос с той же группировкой. |
 | `slouka.search.cache.reads` | Чтения по `operation` и `outcome`. Доля попаданий равна hit / (hit + miss). Ошибка чтения учитывается отдельно как error. Ранний 429 не вызывает чтения. |
 | `slouka.search.duration` | Полная длительность HTTP по операции и результату чтения кеша, включая последующие ошибки. |
 | `slouka.search.verbum.duration` | Один вызов клиента по операции, включая повторы и паузы. Число наблюдений даёт количество вызовов. |
 | `slouka.practice.answer.duration` | Полная длительность HTTP по `outcome`. Число принятых ответов равно числу наблюдений accepted. Повторы replay и конфликты conflict учитываются отдельно. Сбой commit не увеличивает accepted. |
+
+### Разбор задержек
+
+Откройте медленный запрос на панели **Requests with a Redis stage over 20 ms**.
+В корневом спане запроса с SQL есть `db.query_count`, `db.select_count` и
+`db.duration`. Время `redis.pool.acquire` включает ожидание свободного соединения
+и проверку его готовности. Оно уже учтено в родительском спане `redis.EVAL`,
+`redis.GET` или `redis.SET`. Сериализация и проверка ответа остаются во внешних
+спанах `search.cache.write` и `search.cache.read`.
+
+Сопоставьте время запроса с панелями **Redis · client and server** и
+**Python event loop and PostgreSQL**. Таймер показывает, как долго цикл событий
+не мог запустить готовую задачу. Для callback длительностью от 20 мс Logfire
+записывает предупреждение с доступным местом вызова. Имена задач и строковые
+представления callback скрыты. На предупреждения влияет выборка трасс.
+
+В production Redis запускается с `--latency-monitor-threshold 5` (миллисекунды).
+Для уже работающего контейнера можно применить порог без перезапуска командой
+`docker exec slouka-redis-1 redis-cli CONFIG SET latency-monitor-threshold 5`.
+Эта команда меняет настройку текущего процесса. Новые аргументы Compose вступают
+в силу при пересоздании контейнера. Проверка настройки и истории доступна на сервере.
+
+```bash
+docker exec slouka-redis-1 redis-cli CONFIG GET latency-monitor-threshold
+docker exec slouka-redis-1 redis-cli LATENCY LATEST
+docker exec slouka-redis-1 redis-cli LATENCY HISTORY aof-write
+docker exec slouka-redis-1 redis-cli LATENCY HISTORY command
+```
+
+При включённом Logfire процесс API каждые 15 секунд читает `TIME` и
+`LATENCY HISTORY` одним пакетом. Для завершённых секунд он учитывает по одному
+максимуму каждого типа события. На графике видно время экспорта, точное время
+события с разрешением в секунду есть в Redis. Пустая история возможна и при
+выключенном мониторе (порог 0). Ошибки опроса учитываются отдельно, следующий
+опрос повторяет чтение. При масштабировании API несколько процессов могут
+увидеть одни и те же события, поэтому для сервера сравнивайте максимумы.

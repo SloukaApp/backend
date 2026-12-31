@@ -5,7 +5,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from src.core.errors import RateLimitExceededError, RateLimitUnavailableError
-from src.core.redis import log_redis_failure
+from src.core.redis import log_redis_failure, redis_call
 from src.core.telemetry import record_rate_limit_rejection, stage
 
 # One hash stores the two adjacent fixed intervals. Rejected requests never write.
@@ -98,7 +98,7 @@ class RateLimiter:
         for budget in budgets:
             arguments.extend((budget.window, budget.maximum))
         try:
-            with stage("rate_limit.check"):
+            with stage("rate_limit.check"), redis_call("EVAL"):
                 result = cast(
                     int | list[int], await self.redis.eval(_SCRIPT, len(keys), *keys, *arguments)
                 )

@@ -7,10 +7,12 @@ from dataclasses import dataclass
 import logfire
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 from opentelemetry.trace import Tracer
+from redis.asyncio import Redis
 
 from src.core.config import Settings
 from src.core.logging import LogEvent
 from src.core.telemetry.metrics import Metrics
+from src.core.telemetry.runtime import monitor_runtime, scrub_callback_name
 from src.core.telemetry.tracing import RequestIdGenerator
 
 logger = logging.getLogger(__name__)
@@ -23,7 +25,7 @@ class Telemetry:
 
 
 @asynccontextmanager
-async def telemetry(settings: Settings) -> AsyncGenerator[Telemetry | None]:
+async def telemetry(settings: Settings, redis: Redis) -> AsyncGenerator[Telemetry | None]:
     config = settings.logfire
     if not config.enabled or config.token is None:
         yield None
@@ -38,6 +40,7 @@ async def telemetry(settings: Settings) -> AsyncGenerator[Telemetry | None]:
         environment=settings.app.env,
         console=False,
         inspect_arguments=False,
+        scrubbing=logfire.ScrubbingOptions(transform_string=scrub_callback_name),
         distributed_tracing=False,
         add_baggage_to_attributes=False,
         fleet=False,
@@ -54,7 +57,9 @@ async def telemetry(settings: Settings) -> AsyncGenerator[Telemetry | None]:
     )
     try:
         tracer = sdk.config.get_tracer_provider().get_tracer("slouka.http")
-        yield Telemetry(tracer, Metrics(sdk))
+        metrics = Metrics(sdk)
+        async with monitor_runtime(sdk, redis, metrics):
+            yield Telemetry(tracer, metrics)
     finally:
         try:
             complete = await asyncio.to_thread(sdk.shutdown, timeout_millis=5000)

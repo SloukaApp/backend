@@ -97,6 +97,13 @@ async def test_translation_cache_and_retry_telemetry(
     data = reader.get_metrics_data()
     assert data
     metrics = exported_metrics(data)
+    redis_calls = duration_data(metrics["slouka.redis.client.duration"]).data_points
+    assert {p.attributes["operation"]: p.count for p in redis_calls} == {
+        "EVAL": 2,
+        "GET": 2,
+        "SET": 1,
+    }
+    assert all(p.attributes["outcome"] == "ok" for p in redis_calls)
     reads = counter_data(metrics["slouka.search.cache.reads"]).data_points
     durations = duration_data(metrics["slouka.search.duration"]).data_points
     assert len(reads) == len(durations) == 2
@@ -189,6 +196,8 @@ async def test_cache_read_failure_and_early_rejection_are_not_misses(
     assert data
     metrics = exported_metrics(data)
     (error,) = counter_data(metrics["slouka.search.cache.reads"]).data_points
+    failed = duration_data(metrics["slouka.redis.client.duration"]).data_points
+    assert any(p.attributes == {"operation": "GET", "outcome": "error"} for p in failed)
     assert error.attributes == {"operation": "translate", "outcome": "error"}
     assert error.value == 1
     assert "slouka.search.verbum.duration" not in metrics

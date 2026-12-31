@@ -66,8 +66,8 @@ services:
     image: redis:7.4.9-bookworm
     restart: unless-stopped
     mem_limit: 256m
-    cpus: 0.5
-    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction", "--maxclients", "50"]
+    cpus: 1
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction", "--maxclients", "50", "--latency-monitor-threshold", "5"]
     logging: *logging
 
   traefik:

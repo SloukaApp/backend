@@ -7,7 +7,7 @@ from pydantic import BaseModel, ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from src.core.redis import log_redis_failure
+from src.core.redis import log_redis_failure, redis_call
 from src.core.telemetry import stage
 from src.core.telemetry.metrics import CacheOutcome, DictionaryOperation, record_cache
 from src.modules.search.dto import SearchInput, WordQuery
@@ -59,7 +59,9 @@ class RedisSearchCache:
         with stage("search.cache.read") as span:
             outcome: CacheOutcome = "error"
             try:
-                value = await self.redis.get(self._key(key))
+                cache_key = self._key(key)
+                with redis_call("GET"):
+                    value = await self.redis.get(cache_key)
                 outcome = "miss"
                 if value is None:
                     return None
@@ -79,7 +81,10 @@ class RedisSearchCache:
     async def put(self, key: CacheKey, result: BaseModel) -> None:
         with stage("search.cache.write"):
             try:
-                await self.redis.set(self._key(key), result.model_dump_json(), ex=self.ttl_seconds)
+                cache_key = self._key(key)
+                payload = result.model_dump_json()
+                with redis_call("SET"):
+                    await self.redis.set(cache_key, payload, ex=self.ttl_seconds)
             except RedisError as exc:
                 log_redis_failure("search cache write", exc)
                 raise SearchCacheUnavailableError() from exc

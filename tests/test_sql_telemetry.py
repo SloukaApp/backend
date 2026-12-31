@@ -2,11 +2,13 @@ import asyncio
 
 import pytest
 from fastapi import FastAPI
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind, StatusCode
 from sqlalchemy import text
 
 from tests.decks_support import DecksAPI
+from tests.test_telemetry import duration_data, exported_metrics
 
 
 async def test_concurrent_sql_spans_follow_request_and_close_on_conflict(
@@ -28,6 +30,11 @@ async def test_concurrent_sql_spans_follow_request_and_close_on_conflict(
         trace_id = int(response.headers["X-Request-ID"], 16)
         trace = [s for s in finished if s.context and s.context.trace_id == trace_id]
         operations = [s for s in trace if s.kind == SpanKind.CLIENT]
+        (root,) = [s for s in trace if s.parent is None]
+        assert root.attributes
+        assert root.attributes["db.query_count"] == len(operations)
+        assert root.attributes["db.select_count"] == sum(s.name == "db.SELECT" for s in operations)
+        assert root.attributes["db.duration"] > 0
         assert any(s.name == "db.SELECT" for s in operations)
         (insert,) = [s for s in operations if s.name == "db.INSERT"]
         assert (insert.status.status_code == StatusCode.ERROR) == (response.status_code == 409)
@@ -61,12 +68,32 @@ async def test_concurrent_sql_spans_follow_request_and_close_on_conflict(
 
 @pytest.mark.parametrize("trace_mode", ["disabled", "unsampled"])
 async def test_sql_respects_request_sampling_and_disabled_telemetry(
-    traced_decks_api: DecksAPI, spans: InMemorySpanExporter
+    traced_decks_api: DecksAPI,
+    spans: InMemorySpanExporter,
+    reader: InMemoryMetricReader,
+    trace_mode: str,
 ) -> None:
     api = traced_decks_api
     response = await api.client.post("decks/", headers=api.owner, json={"name": "test"})
     assert response.status_code == 201
     assert not spans.get_finished_spans()
+    if trace_mode == "unsampled":
+        data = reader.get_metrics_data()
+        assert data
+        metrics = exported_metrics(data)
+        (queries,) = duration_data(metrics["slouka.db.queries"]).data_points
+        (duration,) = duration_data(metrics["slouka.db.duration"]).data_points
+        assert queries.count == duration.count == 1
+        assert queries.sum >= 2
+        assert duration.sum > 0
+        assert (
+            queries.attributes
+            == duration.attributes
+            == {
+                "http.request.method": "POST",
+                "http.route": "/api/v1/decks/",
+            }
+        )
 
 
 async def test_update_delete_and_opaque_sql(

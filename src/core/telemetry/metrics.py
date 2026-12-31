@@ -18,6 +18,13 @@ class Metrics:
         self.active = sdk.metric_up_down_counter("http.server.active_requests")
         self.rejections = sdk.metric_counter("slouka.rate_limit.rejections")
 
+        self.loop_lag = sdk.metric_histogram("slouka.event_loop.lag", unit="s")
+        self.redis_client = sdk.metric_histogram("slouka.redis.client.duration", unit="s")
+        self.redis_spikes = sdk.metric_histogram("slouka.redis.server.spike", unit="s")
+        self.redis_polls = sdk.metric_counter("slouka.redis.server.polls")
+        self.db_queries = sdk.metric_histogram("slouka.db.queries", unit="{query}")
+        self.db_duration = sdk.metric_histogram("slouka.db.duration", unit="s")
+
         self.cache_reads = sdk.metric_counter("slouka.search.cache.reads")
         self.search_duration = sdk.metric_histogram("slouka.search.duration", unit="s")
         self.verbum_duration = sdk.metric_histogram("slouka.search.verbum.duration", unit="s")
@@ -44,8 +51,22 @@ class RequestMetrics:
     span: Span | None
     search: tuple[DictionaryOperation, CacheOutcome] | None = None
     answer: AnswerOutcome | None = None
+    queries: int = 0
+    selects: int = 0
+    db_seconds: float = 0.0
 
-    def finish(self, status: int, seconds: float) -> None:
+    def finish(self, method: str, route: str, status: int, seconds: float) -> None:
+        self.metrics.record_response(method, route, status, seconds)
+        if self.queries:
+            labels = {"http.request.method": method, "http.route": route}
+            if self.search is not None:
+                labels["cache.outcome"] = self.search[1]
+            self.metrics.db_queries.record(self.queries, labels)
+            self.metrics.db_duration.record(self.db_seconds, labels)
+            if self.span is not None:
+                self.span.set_attribute("db.query_count", self.queries)
+                self.span.set_attribute("db.select_count", self.selects)
+                self.span.set_attribute("db.duration", self.db_seconds)
         if self.search is not None:
             operation, outcome = self.search
             self.metrics.search_duration.record(
@@ -59,6 +80,10 @@ class RequestMetrics:
 
 
 _current: ContextVar[RequestMetrics | None] = ContextVar("http_metrics", default=None)
+
+
+def current_request() -> RequestMetrics | None:
+    return _current.get()
 
 
 def record_cache(operation: DictionaryOperation, outcome: CacheOutcome) -> None:

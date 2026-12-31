@@ -41,13 +41,13 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     settings = get_settings()
     async with AsyncExitStack() as cleanup:
-        app.state.telemetry = await cleanup.enter_async_context(telemetry(settings))
+        redis = build_redis(settings.redis)
+        _ = cleanup.push_async_callback(redis.aclose)
+        app.state.telemetry = await cleanup.enter_async_context(telemetry(settings, redis))
         engine = build_engine(settings.db)
         _ = cleanup.push_async_callback(engine.dispose)
         if app.state.telemetry is not None:
             trace_sql(engine)
-        redis = build_redis(settings.redis)
-        _ = cleanup.push_async_callback(redis.aclose)
 
         broker = build_broker(settings.redis)
         _ = cleanup.push_async_callback(broker.shutdown)

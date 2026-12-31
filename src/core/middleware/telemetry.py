@@ -40,7 +40,6 @@ class TelemetryMiddleware:
                 elapsed = perf_counter() - start
                 route = resolve_route_template(scope, status)
                 if request is not None:
-                    request.finish(status, elapsed)
-                    request.metrics.record_response(method, route, status, elapsed)
+                    request.finish(method, route, status, elapsed)
                 finish_server_span(span, method, route, status)
                 log_request_completed(method, route, status, elapsed)

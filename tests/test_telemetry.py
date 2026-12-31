@@ -1,9 +1,10 @@
 import asyncio
 import secrets
+import time
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Protocol, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
 import httpx
@@ -29,7 +30,7 @@ from src import main
 from src.core.config import LogfireConfig, PostgresConfig, RedisConfig, Settings, get_settings
 from src.core.dependencies import get_uow
 from src.core.request_context import current_request_id
-from src.core.telemetry import stage
+from src.core.telemetry import runtime, stage
 from src.modules.auth.dependencies import get_auth_service
 from src.modules.auth.errors import InvalidAccessError
 from tests.telemetry_support import local_export
@@ -491,3 +492,159 @@ async def test_redis_failure_before_routing(
     data = reader.get_metrics_data()
     assert data
     assert "slouka.rate_limit.rejections" not in exported_metrics(data)
+    (failed,) = duration_data(exported_metrics(data)["slouka.redis.client.duration"]).data_points
+    assert failed.attributes == {"operation": "EVAL", "outcome": "error"}
+
+
+@pytest.mark.usefixtures("api_redis")
+@pytest.mark.parametrize("mode", ["sampled", "unsampled"], indirect=True)
+async def test_redis_client_times_and_pool_timeout(
+    mode: str,
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    reader: InMemoryMetricReader,
+    spans: InMemorySpanExporter,
+) -> None:
+    redis = cast(Redis, app.state.redis)
+    pool = redis.connection_pool
+    pool.max_connections = 1
+    assert (await client.get("/api/v1/words")).status_code == 401
+    async with redis.client():
+        assert (await client.get("/api/v1/words")).status_code == 503
+
+    data = reader.get_metrics_data()
+    assert data
+    points = duration_data(exported_metrics(data)["slouka.redis.client.duration"]).data_points
+    for op in ("EVAL", "pool.acquire"):
+        for outcome in ("ok", "timeout"):
+            (point,) = [p for p in points if p.attributes == {"operation": op, "outcome": outcome}]
+            assert point.count == 1
+            if outcome == "timeout":
+                assert point.sum >= 0.09
+    finished = spans.get_finished_spans()
+    if mode == "sampled":
+        commands = [s for s in finished if s.name == "redis.EVAL"]
+        assert len(commands) == 2
+        for command in commands:
+            (checkout,) = [s for s in finished if s.parent == command.context]
+            assert checkout.name == "redis.pool.acquire"
+            assert checkout.attributes
+            assert command.attributes
+            assert checkout.attributes["redis.outcome"] == command.attributes["redis.outcome"]
+    else:
+        assert not finished
+    exported = data.to_json() + "".join(s.to_json() for s in finished)
+    for value in (IP, "rate_limit:{rate_limit}", "PRIVATE_CANARY", "No connection available"):
+        assert value not in exported
+
+
+def _block_loop() -> None:
+    time.sleep(0.04)
+
+
+@pytest.mark.parametrize("mode", ["off", "unsampled", "sampled"], indirect=True)
+async def test_runtime_lifecycle_and_safe_slow_callbacks(
+    mode: str,
+    settings: Settings,
+    reader: InMemoryMetricReader,
+    spans: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(logfire, "configure", local_export(logfire.configure, spans, reader))
+    monkeypatch.setattr(runtime, "_LOOP_INTERVAL", 0.005)
+    application = main.create_app()
+
+    async def block() -> None:
+        _block_loop()
+
+    async with application.router.lifespan_context(application):
+        tasks = [t for t in asyncio.all_tasks() if t.get_name().startswith("slouka.")]
+        if mode == "off":
+            assert not tasks
+            return
+        assert {t.get_name() for t in tasks} == {"slouka.loop_lag", "slouka.redis_latency"}
+        await asyncio.sleep(0)
+        await asyncio.create_task(block(), name="PRIVATE_CANARY")
+        await asyncio.sleep(0.015)
+        data = reader.get_metrics_data()
+        assert data
+        (point,) = duration_data(exported_metrics(data)["slouka.event_loop.lag"]).data_points
+        assert not point.attributes
+        assert point.max >= 0.02
+        if mode == "sampled":
+            warnings = [s for s in spans.get_finished_spans() if "blocked for" in s.name]
+            assert warnings
+            assert all("PRIVATE_CANARY" not in s.to_json() for s in warnings)
+            assert any((s.attributes or {}).get("name") == "callback" for s in warnings)
+    assert all(t.cancelled() for t in tasks)
+
+
+async def test_redis_history_uses_completed_seconds_and_deduplicates(
+    app: FastAPI, reader: InMemoryMetricReader
+) -> None:
+    metrics = app.state.telemetry.metrics
+    redis = MagicMock(spec=Redis)
+    pipe = redis.pipeline.return_value.__aenter__.return_value
+    pipe.execute_command = MagicMock()
+
+    def history(now: int, peak: int) -> list[object]:
+        # Only the aof-write series has events, with a growing peak in second 100.
+        rows = [[80, 99], [98, 6], [100, peak]]
+        return [(now, 0), *(rows if e == "aof-write" else [] for e in runtime._EVENTS)]
+
+    pipe.execute = AsyncMock(side_effect=[history(100, 9), history(101, 27), history(101, 27)])
+    since = await runtime._collect_spikes(redis, metrics, None)
+    assert since == 100
+    since = await runtime._collect_spikes(redis, metrics, since)
+    assert await runtime._collect_spikes(redis, metrics, since) == 101
+    redis.pipeline.assert_called_with(transaction=False)
+    pipe.execute_command.assert_any_call("LATENCY HISTORY", "aof-write")
+    data = reader.get_metrics_data()
+    assert data
+    (point,) = duration_data(exported_metrics(data)["slouka.redis.server.spike"]).data_points
+    assert point.attributes == {"event": "aof-write"}
+    assert point.count == 2
+    assert point.sum == pytest.approx(0.033)
+
+
+@pytest.mark.usefixtures("api_redis")
+async def test_redis_monitor_recovers_without_request_spans(
+    app: FastAPI,
+    reader: InMemoryMetricReader,
+    spans: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    redis = cast(Redis, app.state.redis)
+    metrics = app.state.telemetry.metrics
+    original = runtime._collect_spikes
+    polled = asyncio.Event()
+    calls = 0
+
+    async def collect(client: Redis, instruments: runtime.Metrics, since: int | None) -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RedisError("PRIVATE_CANARY")
+        assert since is None
+        result = await original(client, instruments, since)
+        polled.set()
+        return result
+
+    monkeypatch.setattr(runtime, "_collect_spikes", collect)
+    monkeypatch.setattr(runtime, "_POLL_SECONDS", 0.01)
+    monitor = asyncio.create_task(runtime._monitor_redis(redis, metrics))
+    try:
+        async with asyncio.timeout(2):
+            await polled.wait()
+    finally:
+        monitor.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await monitor
+    data = reader.get_metrics_data()
+    assert data
+    exported = exported_metrics(data)
+    polls = counter_data(exported["slouka.redis.server.polls"]).data_points
+    assert {p.attributes["outcome"]: p.value for p in polls} == {"error": 1, "ok": 1}
+    assert "slouka.redis.client.duration" not in exported
+    assert not any(s.name.startswith("redis.") for s in spans.get_finished_spans())
+    assert "PRIVATE_CANARY" not in data.to_json()
