@@ -19,6 +19,11 @@ class Metrics:
         self.rejections = sdk.metric_counter("slouka.rate_limit.rejections")
 
         self.loop_lag = sdk.metric_histogram("slouka.event_loop.lag", unit="s")
+        self.gc_collections = sdk.metric_counter("slouka.gc.collections")
+        self.gc_duration = sdk.metric_histogram("slouka.gc.duration", unit="s")
+        self.gc_collected = sdk.metric_counter("slouka.gc.collected", unit="{object}")
+        self.gc_uncollectable = sdk.metric_counter("slouka.gc.uncollectable", unit="{object}")
+        self.gc_dropped = sdk.metric_counter("slouka.gc.dropped")
         self.redis_client = sdk.metric_histogram("slouka.redis.client.duration", unit="s")
         self.redis_spikes = sdk.metric_histogram("slouka.redis.server.spike", unit="s")
         self.redis_polls = sdk.metric_counter("slouka.redis.server.polls")

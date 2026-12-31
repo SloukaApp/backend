@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import secrets
 import time
 from collections.abc import AsyncIterator
@@ -627,6 +628,8 @@ async def test_runtime_lifecycle_and_safe_slow_callbacks(
     monkeypatch.setattr(runtime, "_LOOP_INTERVAL", 0.005)
     application = main.create_app()
 
+    initial_callbacks = list(gc.callbacks)
+
     async def block() -> None:
         _block_loop()
 
@@ -634,8 +637,14 @@ async def test_runtime_lifecycle_and_safe_slow_callbacks(
         tasks = [t for t in asyncio.all_tasks() if t.get_name().startswith("slouka.")]
         if mode == "off":
             assert not tasks
+            assert gc.callbacks == initial_callbacks
             return
-        assert {t.get_name() for t in tasks} == {"slouka.loop_lag", "slouka.redis_latency"}
+        assert len(gc.callbacks) == len(initial_callbacks) + 1
+        assert {t.get_name() for t in tasks} == {
+            "slouka.loop_lag",
+            "slouka.redis_latency",
+            "slouka.gc",
+        }
         await asyncio.sleep(0)
         await asyncio.create_task(block(), name="PRIVATE_CANARY")
         await asyncio.sleep(0.015)
@@ -650,6 +659,72 @@ async def test_runtime_lifecycle_and_safe_slow_callbacks(
             assert all("PRIVATE_CANARY" not in s.to_json() for s in warnings)
             assert any((s.attributes or {}).get("name") == "callback" for s in warnings)
     assert all(t.cancelled() for t in tasks)
+    assert gc.callbacks == initial_callbacks
+
+
+async def test_gc_samples_are_bounded_by_generation_and_drained_outside_callbacks(
+    settings: Settings,
+    reader: InMemoryMetricReader,
+    spans: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings.logfire.sample_ratio = 0
+    monkeypatch.setattr(logfire, "configure", local_export(logfire.configure, spans, reader))
+    # Drive the same observer deterministically, isolated from real GC in the test runner.
+    callbacks = []
+    monkeypatch.setattr(runtime, "gc", SimpleNamespace(callbacks=callbacks))
+    monkeypatch.setattr(runtime, "_GC_BUFFER_SIZE", 2)
+    monkeypatch.setattr(runtime, "_GC_INTERVAL", 0.005)
+    clock = iter([10.0, 10.25, 11.0, 11.01, 12.0, 12.02, 13.0, 13.03])
+    monkeypatch.setattr(runtime, "perf_counter", lambda: next(clock))
+    app = main.create_app()
+    async with app.router.lifespan_context(app):
+        (observe,) = callbacks
+        for generation, collected in [(2, 8), (0, 1), (0, 2), (0, 3)]:
+            observe("start", {"generation": generation})
+            observe("stop", {"generation": generation, "collected": collected, "uncollectable": 1})
+        data = reader.get_metrics_data()
+        assert data is None or "slouka.gc.duration" not in exported_metrics(data)
+        async with asyncio.timeout(2):
+            while True:
+                await asyncio.sleep(0.01)
+                data = reader.get_metrics_data()
+                if data and "slouka.gc.duration" in exported_metrics(data):
+                    break
+        metrics = exported_metrics(data)
+        histogram = metrics["slouka.gc.duration"]
+        assert histogram.unit == "s"
+        young, full = sorted(
+            duration_data(histogram).data_points, key=lambda p: p.attributes["generation"]
+        )
+        assert young.attributes == {"generation": 0}
+        assert young.count == 2
+        assert young.sum == pytest.approx(0.05)
+        assert full.attributes == {"generation": 2}
+        assert full.count == 1
+        assert full.max == pytest.approx(0.25)
+        for name, expected in {
+            "collections": {0: 2, 2: 1},
+            "collected": {0: 5, 2: 8},
+            "uncollectable": {0: 2, 2: 1},
+            "dropped": {0: 1, 2: 0},
+        }.items():
+            points = counter_data(metrics[f"slouka.gc.{name}"]).data_points
+            assert {p.attributes["generation"]: p.value for p in points} == expected
+    assert not callbacks
+
+
+async def test_gc_pending_sample_is_drained_on_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+    callbacks = []
+    monkeypatch.setattr(runtime, "gc", SimpleNamespace(callbacks=callbacks))
+    metrics = MagicMock()
+    async with runtime.monitor_runtime(MagicMock(), MagicMock(), metrics):
+        (observe,) = callbacks
+        observe("start", {"generation": 1})
+        observe("stop", {"generation": 1, "collected": 3, "uncollectable": 0})
+        metrics.gc_collected.add.assert_not_called()
+    assert not callbacks
+    metrics.gc_collected.add.assert_called_once_with(3, {"generation": 1})
 
 
 async def test_redis_history_uses_completed_seconds_and_deduplicates(

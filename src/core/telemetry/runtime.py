@@ -1,6 +1,9 @@
 import asyncio
+import gc
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from time import perf_counter
 
 import logfire
 from logfire.types import StringValue
@@ -11,6 +14,8 @@ from src.core.telemetry.metrics import Metrics
 
 _LOOP_INTERVAL = 0.05
 _POLL_SECONDS = 15
+_GC_INTERVAL = 1.0
+_GC_BUFFER_SIZE = 256
 # Redis also reports aof-write subtypes. Only collect the aggregate to avoid double counting.
 _EVENTS = (
     "command",
@@ -30,6 +35,59 @@ def scrub_callback_name(item: StringValue) -> str:
     if item.path in (("message", "name"), ("attributes", "name")):
         return "callback"
     return item.value
+
+
+class _GCMonitor:
+    def __init__(self) -> None:
+        self._started: float | None = None
+        # Separate queues keep frequent young collections from displacing rare full ones.
+        self._pending = [
+            deque[tuple[int, float, int, int]](maxlen=_GC_BUFFER_SIZE) for _ in range(3)
+        ]
+        self._sequence = [0, 0, 0]
+        self._reported = [0, 0, 0]
+
+    def observe(self, phase: str, info: dict[str, int]) -> None:
+        # GC may run on an SDK thread holding its own locks. Never call metrics here.
+        if phase == "start":
+            self._started = perf_counter()
+            return
+        if self._started is None:
+            return
+        elapsed = perf_counter() - self._started
+        self._started = None
+        generation = info["generation"]
+        if not 0 <= generation < len(self._pending):
+            return
+        self._sequence[generation] += 1
+        self._pending[generation].append(
+            (self._sequence[generation], elapsed, info["collected"], info["uncollectable"])
+        )
+
+    def drain(self, metrics: Metrics) -> None:
+        for generation, pending in enumerate(self._pending):
+            count = len(pending)
+            if not count:
+                continue
+            labels = {"generation": generation}
+            collected = uncollectable = 0
+            # Bound each drain even if recording metrics itself triggers GC.
+            for _ in range(count):
+                seq, duration, freed, retained = pending.popleft()
+                metrics.gc_duration.record(duration, labels)
+                collected += freed
+                uncollectable += retained
+            dropped = seq - self._reported[generation] - count
+            self._reported[generation] = seq
+            metrics.gc_collections.add(count, labels)
+            metrics.gc_collected.add(collected, labels)
+            metrics.gc_uncollectable.add(uncollectable, labels)
+            metrics.gc_dropped.add(dropped, labels)
+
+    async def run(self, metrics: Metrics) -> None:
+        while True:
+            await asyncio.sleep(_GC_INTERVAL)
+            self.drain(metrics)
 
 
 async def _measure_loop(metrics: Metrics) -> None:
@@ -82,9 +140,15 @@ async def monitor_runtime(
         redis_task = asyncio.create_task(
             _monitor_redis(redis, metrics), name="slouka.redis_latency"
         )
+        monitor = _GCMonitor()
+        gc_task = asyncio.create_task(monitor.run(metrics), name="slouka.gc")
+        gc.callbacks.append(monitor.observe)
         try:
             yield
         finally:
+            gc.callbacks.remove(monitor.observe)
+            gc_task.cancel()
             loop_task.cancel()
             redis_task.cancel()
-            await asyncio.gather(loop_task, redis_task, return_exceptions=True)
+            await asyncio.gather(loop_task, redis_task, gc_task, return_exceptions=True)
+            monitor.drain(metrics)
