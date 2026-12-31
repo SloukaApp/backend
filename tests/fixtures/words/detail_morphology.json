@@ -1,0 +1,52 @@
+{
+  "id": "019b0000-0000-7000-8000-000000000003",
+  "lemma": "ка́са",
+  "homonym": null,
+  "part_of_speech": "NOUN",
+  "sources": [
+    {
+      "source": "grammardb",
+      "version": "demo",
+      "attribution": "Навучальныя формы",
+      "locator": "102",
+      "lemma": "ка́са",
+      "homonym": null,
+      "grammar": null,
+      "part_of_speech": "NOUN",
+      "tag": "NCIINF2",
+      "features": {
+        "noun_type": "common",
+        "animacy": "inanimate",
+        "personal": "no",
+        "abbreviation": "none",
+        "gender": "feminine",
+        "declension": "second"
+      },
+      "labels": [],
+      "phrases": [],
+      "related": []
+    }
+  ],
+  "spellings": [],
+  "forms": [
+    {
+      "spelling": "ка́са",
+      "tag": "NS",
+      "variant": "a",
+      "kind": null,
+      "features": {
+        "noun_type": "common",
+        "animacy": "inanimate",
+        "personal": "no",
+        "abbreviation": "none",
+        "gender": "feminine",
+        "declension": "second",
+        "case": "nominative",
+        "number": "singular"
+      },
+      "locator": "102"
+    }
+  ],
+  "senses": [],
+  "synonyms": []
+}

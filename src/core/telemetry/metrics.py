@@ -33,7 +33,7 @@ class Metrics:
         self.duration.record(seconds, labels)
 
 
-type DictionaryOperation = Literal["search", "translate", "synonyms"]
+type DictionaryOperation = Literal["words", "word_detail", "translate"]
 type CacheOutcome = Literal["hit", "miss", "error"]
 type AnswerOutcome = Literal["accepted", "replay", "conflict"]
 

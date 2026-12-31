@@ -17,7 +17,7 @@ class Text:
 
 @dataclass
 class Example(Text):
-    citation: Label | None = None
+    pass
 
 
 @dataclass
@@ -37,8 +37,8 @@ class Headwords:
     alternatives: list[str]
 
 
-def headword_nodes(root: Node, tag: str) -> list[Node]:
-    heads = [node for node in root.descendants() if node.tag == tag and node.has_class("hw")]
+def headword_nodes(root: Node) -> list[Node]:
+    heads = [node for node in root.descendants() if node.tag == "b" and node.has_class("hw")]
     if not heads or not clean(heads[0].text()):
         raise ValueError("Expected an article headword")
     return heads
@@ -56,17 +56,10 @@ def labels_in(node: Node) -> list[Label]:
     ]
 
 
-def text_parts(
-    node: Node,
-    *,
-    skip: tuple[Node, ...] = (),
-    separate_examples: bool = False,
-    example_separator: str | None = None,
-) -> list[Text]:
+def text_parts(node: Node, *, separate_examples: bool = False) -> list[Text]:
     result: list[Text] = []
     buffer: list[str] = []
     labels: list[Label] = []
-    skipped = {id(item) for item in skip}
 
     def flush() -> None:
         text = clean("".join(buffer))
@@ -79,16 +72,7 @@ def text_parts(
 
     def visit(item: Node | str) -> None:
         if isinstance(item, str):
-            if example_separator and not separate_examples and example_separator in item:
-                first, *remaining = item.split(example_separator)
-                buffer.append(first)
-                for fragment in remaining:
-                    flush()
-                    buffer.append(fragment)
-                return
             buffer.append(item)
-            return
-        if id(item) in skipped:
             return
         part_type: type[Example] | type[Note] | None = None
         if separate_examples:
@@ -99,12 +83,6 @@ def text_parts(
         if part_type is not None:
             flush()
             text = clean(item.text())
-            if part_type is Example and example_separator and example_separator in text:
-                result.extend(
-                    Example(part.text, part.labels)
-                    for part in text_parts(item, example_separator=example_separator)
-                )
-                return
             if text:
                 if (
                     part_type is Note

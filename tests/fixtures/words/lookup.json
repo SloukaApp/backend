@@ -1,0 +1,69 @@
+{
+  "query": "каса",
+  "items": [
+    {
+      "id": "019b0000-0000-7000-8000-000000000001",
+      "lemma": "каса́",
+      "homonym": "I",
+      "part_of_speech": "NOUN",
+      "preview": "Сплеценыя пасмы валасоў.",
+      "matches": [
+        {"kind": "lemma", "spelling": "каса́", "tag": null, "features": {}}
+      ]
+    },
+    {
+      "id": "019b0000-0000-7000-8000-000000000002",
+      "lemma": "каса́",
+      "homonym": "II",
+      "part_of_speech": "NOUN",
+      "preview": "Ручная прылада для касьбы.",
+      "matches": [
+        {"kind": "lemma", "spelling": "каса́", "tag": null, "features": {}},
+        {
+          "kind": "form",
+          "spelling": "каса́",
+          "tag": "NS",
+          "features": {
+            "noun_type": "common",
+            "animacy": "inanimate",
+            "personal": "no",
+            "abbreviation": "none",
+            "gender": "feminine",
+            "declension": "second",
+            "case": "nominative",
+            "number": "singular"
+          }
+        }
+      ]
+    },
+    {
+      "id": "019b0000-0000-7000-8000-000000000003",
+      "lemma": "ка́са",
+      "homonym": null,
+      "part_of_speech": "NOUN",
+      "preview": null,
+      "matches": [
+        {"kind": "lemma", "spelling": "ка́са", "tag": null, "features": {}},
+        {
+          "kind": "form",
+          "spelling": "ка́са",
+          "tag": "NS",
+          "features": {
+            "noun_type": "common",
+            "animacy": "inanimate",
+            "personal": "no",
+            "abbreviation": "none",
+            "gender": "feminine",
+            "declension": "second",
+            "case": "nominative",
+            "number": "singular"
+          }
+        }
+      ]
+    }
+  ],
+  "total": 3,
+  "limit": 20,
+  "offset": 0,
+  "suggestions": []
+}

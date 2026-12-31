@@ -47,7 +47,7 @@ jobs:
     needs: publish
     if: vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 50
     environment: production
     permissions:
       contents: read
@@ -68,7 +68,7 @@ jobs:
           port: ${{ vars.PROD_SSH_PORT || '22' }}
           password: ${{ secrets.PROD_SSH_PASSWORD }}
           envs: BACKEND_IMAGE,GHCR_USER,GHCR_TOKEN
-          command_timeout: 20m
+          command_timeout: 45m
           script: |
             set -e
             cd /opt/slouka
@@ -84,7 +84,12 @@ jobs:
             }
             compose pull backend worker migrator
             compose run --rm --no-deps migrator
+            echo 'Dictionary before deployment'
+            compose run --rm --no-deps -T migrator python -m src.importer status
+            echo 'Dictionary selected for deployment'
+            compose run --rm --no-deps -T migrator python -m src.importer ensure
             compose up -d --no-deps --wait --wait-timeout 120 backend worker
             curl --fail --silent --show-error --retry 5 --retry-delay 3 \
               --connect-timeout 5 --max-time 15 \
               https://api.slouka.csmmark.me/api/v1/openapi.json -o /dev/null
+            compose exec -T backend python -m src.importer.smoke production

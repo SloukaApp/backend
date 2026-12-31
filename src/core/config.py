@@ -132,7 +132,7 @@ class CacheConfig(BaseModel):
 
 class VerbumConfig(BaseModel):
     url: HttpUrl = HttpUrl("https://verbum.by/api/search")
-    dictionary_ids: tuple[str, ...] = ("tsblm2022", "tsbm", "klyshka", "rbs10")
+    dictionary_ids: tuple[str, ...] = ("rbs10",)
     connect_timeout_seconds: float = Field(default=5.0, gt=0)
     read_timeout_seconds: float = Field(default=10.0, gt=0)
     max_retries: int = Field(default=2, ge=0, le=3)
@@ -182,6 +182,15 @@ class LoggingConfig(BaseModel):
         if normalized not in logging.getLevelNamesMapping():
             raise ValueError(f"unknown logging level: {value}")
         return normalized
+
+
+class DictionarySmokeSettings(BaseSettings):
+    """Read the operator's access token only from the invoking process environment."""
+
+    model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
+        env_prefix="SMOKE_", hide_input_in_errors=True
+    )
+    access_token: SecretStr = Field(min_length=1)
 
 
 class DatabaseSettings(BaseSettings):

@@ -1,55 +1,6 @@
 from src.modules.search.external import VerbumArticle
-from src.modules.search.projections import search_entries, synonyms_entries, translate_entries
+from src.modules.search.projections import translate_entries
 from tests.verbum_support import load_article
-
-
-def test_definitions_keep_variants_grammar_and_sections() -> None:
-    recent, old = (
-        search_entries(load_article(name))[0]
-        for name in ("tsblm_alternatives", "tsbm_notes_phrases")
-    )
-    assert recent.word == "ця́жкі"
-    assert recent.alternative_words == ["цяжкі́"]
-    assert recent.grammar == ", -ая, -ае і цяжкі́, -а́я, -о́е."
-    assert recent.definitions[0].number == 1
-    assert recent.definitions[0].text == "Які мае вялікую вагу або з грузам вялікай вагі."
-    assert recent.definitions[0].examples[1].model_dump() == {
-        "text": "Конь ледзь цягнуў ц. воз.",
-        "citation": None,
-    }
-    assert recent.phrases[-1] == "Цяжкія металы — металы з удзельнай вагой звыш 5 грамаў."
-    assert recent.related == ["|| наз. ця́жкасць, -і, ж."]
-    assert old.grammar == ", ‑мка, м."
-    examples = old.definitions[0].examples
-    assert examples[0].text.endswith("замак на беразе возера.")
-    assert examples[0].citation
-    assert examples[0].citation.startswith("Уладзімір Карпаў:")
-    assert examples[0].citation.endswith("1975.")
-    assert examples[1].text.endswith("адвечнае гора народа.")
-    assert examples[1].citation
-    assert examples[1].citation.startswith("Антон Бялевіч:")
-    assert old.definitions[0].notes == []
-    assert old.definitions[2].text.startswith("Уст.")
-    assert old.phrases == ["Паветраныя замкі — неажыццявімыя, нязбытныя мары, фантастычныя планы."]
-
-
-def test_citation_fallback_and_unlinked_notes() -> None:
-    article = VerbumArticle(
-        ID="synthetic",
-        DictionaryID="tsbm",
-        Content=(
-            '<p><strong class="hw">слова</strong></p>'
-            '<p>Першы фрагмент. <span style="color: midnightblue">Заўвага.</span></p>'
-            "<p>Другі фрагмент. <v-ex>Прыклад.</v-ex> "
-            '<span style="color: midnightblue">Аўтар</span>.</p>'
-            '<p><span style="color: midnightblue">Асобная заўвага.</span></p>'
-        ),
-    )
-    definition = search_entries(article)[0].definitions[0]
-    assert definition.number is None
-    assert definition.text == "Першы фрагмент.\nДругі фрагмент."
-    assert definition.examples[0].citation == "Аўтар."
-    assert definition.notes == ["Заўвага.", "Асобная заўвага."]
 
 
 def test_translation_keeps_header_grammar_and_bilingual_examples() -> None:
@@ -127,14 +78,3 @@ def test_header_with_only_grammar_and_punctuation_has_no_translation() -> None:
     assert entry.homonym == "I"
     assert entry.grammar == "несов.;"
     assert entry.translations == []
-
-
-def test_synonyms_keep_order_separators_and_labels() -> None:
-    entry = synonyms_entries(load_article("klyshka_synonyms"))[0]
-    assert entry.word == "неўзабаве"
-    assert entry.source.dictionary_id == "klyshka"
-    assert entry.synonyms == (
-        "хутка, скора, зараз, блізка; вось-вось, во-во, раз-два, тут жа (разм.); "
-        "сейміга (абл.); у хуткім часе, у недалёкім часе, не ў далёкім часе, "
-        "блізкім часам, не сёння заўтра, не за гарой, на парозе, на носе, не агледзішся"
-    )

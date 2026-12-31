@@ -60,22 +60,18 @@ def clean(text: str) -> str:
     return " ".join(text.replace("\u200b", "").split())
 
 
-def entry_roots(content: str, *, loose_text: bool = False) -> list[Node]:
+def entry_roots(content: str) -> list[Node]:
     tree = HTMLTree()
     tree.feed(content)
     tree.close()
-    if not loose_text and any(
-        isinstance(child, str) and child.strip() for child in tree.root.children
-    ):
+    if any(isinstance(child, str) and child.strip() for child in tree.root.children):
         raise ValueError("Unexpected text outside article paragraphs")
     roots = [Node("root")]
     for child in tree.root.children:
         if (
             isinstance(child, Node)
-            and (
-                (child.tag == "p" and any(node.has_class("hw") for node in child.descendants()))
-                or (loose_text and child.has_class("hw"))
-            )
+            and child.tag == "p"
+            and any(node.has_class("hw") for node in child.descendants())
             and any(isinstance(item, Node) for item in roots[-1].children)
         ):
             roots.append(Node("root"))

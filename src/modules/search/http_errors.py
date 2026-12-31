@@ -6,7 +6,12 @@ from src.modules.search.errors import (
     SearchCacheUnavailableError,
     SearchInvalidResponseError,
     SearchUnavailableError,
+    WordNotFoundError,
 )
+
+
+async def handle_word_not_found(_request: Request, _exc: Exception) -> JSONResponse:
+    return error_response(status.HTTP_404_NOT_FOUND, "Word not found")
 
 
 async def handle_search_unavailable(_request: Request, _exc: Exception) -> JSONResponse:
@@ -25,4 +30,5 @@ EXCEPTION_HANDLERS: ExceptionHandlers = {
     SearchCacheUnavailableError: handle_search_cache_unavailable,
     SearchInvalidResponseError: handle_search_invalid_response,
     SearchUnavailableError: handle_search_unavailable,
+    WordNotFoundError: handle_word_not_found,
 }
