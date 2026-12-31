@@ -45,7 +45,14 @@ async def telemetry(settings: Settings, redis: Redis) -> AsyncGenerator[Telemetr
         add_baggage_to_attributes=False,
         fleet=False,
         sampling=logfire.SamplingOptions(
-            head=ParentBased(root=TraceIdRatioBased(config.sample_ratio))
+            head=ParentBased(
+                root=TraceIdRatioBased(config.sample_ratio),
+                # Both samplers compare the same trace ID. Scale the detail threshold
+                # relative to kept roots so all levels of a request agree.
+                local_parent_sampled=TraceIdRatioBased(
+                    config.sample_ratio * config.detail_sample_ratio
+                ),
+            )
         ),
         advanced=logfire.AdvancedOptions(
             id_generator=RequestIdGenerator(),

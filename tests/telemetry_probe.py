@@ -16,8 +16,10 @@ async def run() -> None:
         raise RuntimeError("Run only with sandbox telemetry enabled")
     settings.redis.key_prefix = f"be24-{uuid7()}"
     settings.rate_limit.search_ip_max_requests = 1
-    if settings.logfire.sample_ratio != 1:
-        raise RuntimeError("The seven-trace check requires LOGFIRE__SAMPLE_RATIO=1")
+    if settings.logfire.sample_ratio != 1 or settings.logfire.detail_sample_ratio != 1:
+        raise RuntimeError(
+            "Set LOGFIRE__SAMPLE_RATIO=1 and LOGFIRE__DETAIL_SAMPLE_RATIO=1 for this probe"
+        )
     app = create_app()
 
     @app.get("/api/v1/test-delay")

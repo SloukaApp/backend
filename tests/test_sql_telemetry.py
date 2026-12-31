@@ -66,7 +66,7 @@ async def test_concurrent_sql_spans_follow_request_and_close_on_conflict(
         assert marker not in exported
 
 
-@pytest.mark.parametrize("trace_mode", ["disabled", "unsampled"])
+@pytest.mark.parametrize("trace_mode", ["disabled", "unsampled", "root_only"])
 async def test_sql_respects_request_sampling_and_disabled_telemetry(
     traced_decks_api: DecksAPI,
     spans: InMemorySpanExporter,
@@ -76,8 +76,17 @@ async def test_sql_respects_request_sampling_and_disabled_telemetry(
     api = traced_decks_api
     response = await api.client.post("decks/", headers=api.owner, json={"name": "test"})
     assert response.status_code == 201
-    assert not spans.get_finished_spans()
-    if trace_mode == "unsampled":
+    if trace_mode == "root_only":
+        trace_id = int(response.headers["X-Request-ID"], 16)
+        (root,) = [
+            s for s in spans.get_finished_spans() if s.context and s.context.trace_id == trace_id
+        ]
+        assert root.kind == SpanKind.SERVER
+        assert root.attributes
+        assert root.attributes["db.query_count"] >= 2
+    else:
+        assert not spans.get_finished_spans()
+    if trace_mode != "disabled":
         data = reader.get_metrics_data()
         assert data
         metrics = exported_metrics(data)

@@ -102,6 +102,7 @@ def traced_settings(
     decks_settings.logfire = LogfireConfig(
         enabled=trace_mode != "disabled",
         sample_ratio=0 if trace_mode == "unsampled" else 1,
+        detail_sample_ratio=0 if trace_mode == "root_only" else 1,
         token=SecretStr(token_urlsafe(32)),
     )
     return decks_settings

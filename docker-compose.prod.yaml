@@ -21,6 +21,8 @@ services:
     environment:
       APP__ENV: production
       APP__BASE_URL: https://api.slouka.csmmark.me
+      LOGFIRE__SAMPLE_RATIO: "1"
+      LOGFIRE__DETAIL_SAMPLE_RATIO: ${LOGFIRE__DETAIL_SAMPLE_RATIO:-0.1}
       APP__ALLOWED_ORIGINS: ${APP__ALLOWED_ORIGINS:-[]}
       # Only Traefik's fixed address; never the entire Docker subnet.
       APP__TRUSTED_PROXIES: '["172.30.80.2"]'

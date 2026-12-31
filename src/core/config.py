@@ -219,6 +219,7 @@ class LogfireConfig(BaseModel):
     enabled: bool = False
     token: SecretStr | None = None
     sample_ratio: float = Field(default=1.0, ge=0, le=1)
+    detail_sample_ratio: float = Field(default=1.0, ge=0, le=1)
     version: str = Field(default="local", min_length=1)
 
     @model_validator(mode="after")

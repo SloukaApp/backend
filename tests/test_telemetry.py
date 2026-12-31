@@ -21,7 +21,7 @@ from opentelemetry.sdk.metrics.export import (
 )
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import StatusCode
+from opentelemetry.trace import SpanKind, StatusCode
 from pydantic import SecretStr, ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -29,6 +29,7 @@ from redis.exceptions import RedisError
 from src import main
 from src.core.config import LogfireConfig, PostgresConfig, RedisConfig, Settings
 from src.core.dependencies import get_uow
+from src.core.redis import redis_call
 from src.core.request_context import current_request_id
 from src.core.telemetry import runtime, stage
 from src.modules.auth.dependencies import get_auth_service
@@ -183,6 +184,64 @@ async def test_server_ids_and_error_traces(
     failures = [s for s in finished if s.name == "test.failure"]
     assert {trace_id(s) for s in failures} == returned
     assert all(s.status.status_code == StatusCode.ERROR for s in roots + failures)
+
+
+@pytest.fixture
+def sampling(settings: Settings, root_ratio: float, detail_ratio: float) -> None:
+    settings.logfire.sample_ratio = root_ratio
+    settings.logfire.detail_sample_ratio = detail_ratio
+
+
+@pytest.mark.usefixtures("sampling")
+@pytest.mark.parametrize(
+    ("root_ratio", "detail_ratio", "kept", "detailed"),
+    [(1.0, 0.1, 20, 2), (1.0, 0.0, 20, 0), (0.5, 0.5, 10, 5)],
+)
+async def test_detail_sampling_keeps_nested_spans_together(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    spans: InMemorySpanExporter,
+    reader: InMemoryMetricReader,
+    monkeypatch: pytest.MonkeyPatch,
+    kept: int,
+    detailed: int,
+) -> None:
+    @app.get("/details")
+    async def details(fail: bool) -> None:
+        with stage("test.work"), redis_call("GET"):
+            pass
+        with stage("test.finish"):
+            if fail:
+                raise RuntimeError("PRIVATE_CANARY")
+
+    # TraceIdRatioBased compares the low 64 bits. Use midpoints of 20 equal buckets.
+    ids = [f"{((2 * i + 1) << 64) // 40:032x}" for i in range(20)]
+    sequence = iter(ids)
+    monkeypatch.setattr("src.core.middleware.request_id.token_hex", lambda _: next(sequence))
+    for i, request_id in enumerate(ids):
+        response = await client.get("/details", params={"fail": bool(i % 2)})
+        assert response.headers["X-Request-ID"] == request_id
+        assert response.status_code == (500 if i % 2 else 200)
+
+    assert_http_metrics(reader, {("GET", "/details", 200): 10, ("GET", "/details", 500): 10})
+    # Runtime warnings for slow asyncio callbacks use a separate Logfire scope.
+    finished = [
+        s
+        for s in spans.get_finished_spans()
+        if s.instrumentation_scope and s.instrumentation_scope.name == "slouka.http"
+    ]
+    assert {trace_id(s) for s in finished} == set(ids[:kept])
+    for i, request_id in enumerate(ids[:kept]):
+        trace = [s for s in finished if trace_id(s) == request_id]
+        (root,) = [s for s in trace if s.parent is None]
+        assert root.kind == SpanKind.SERVER
+        assert root.start_time is not None
+        assert root.end_time is not None
+        assert root.end_time > root.start_time
+        assert (root.attributes or {})["http.response.status_code"] == (500 if i % 2 else 200)
+        assert (root.status.status_code == StatusCode.ERROR) == bool(i % 2)
+        children = sorted(s.name for s in trace if s.parent is not None)
+        assert children == (["redis.GET", "test.finish", "test.work"] if i < detailed else [])
 
 
 @pytest.fixture
@@ -457,6 +516,8 @@ def test_export_requires_token_and_valid_ratio() -> None:
     assert not LogfireConfig().enabled
     with pytest.raises(ValidationError):
         _ = LogfireConfig(enabled=True)
+    with pytest.raises(ValidationError):
+        _ = LogfireConfig(detail_sample_ratio=1.1)
     with pytest.raises(ValidationError) as invalid:
         _ = LogfireConfig.model_validate({"sample_ratio": 2, "token": "PRIVATE_CANARY"})
     assert "PRIVATE_CANARY" not in str(invalid.value)
