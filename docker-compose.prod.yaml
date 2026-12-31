@@ -16,7 +16,7 @@ services:
     image: ${BACKEND_IMAGE:?Set an immutable GHCR digest}
     restart: unless-stopped
     mem_limit: 512m
-    cpus: 1.5
+    cpus: 2.5
     logging: *logging
     environment:
       APP__ENV: production
