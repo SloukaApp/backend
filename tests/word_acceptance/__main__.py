@@ -192,7 +192,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("origin", type=origin)
     parser.add_argument(
-        "--delay", type=float, default=6.1, help="Seconds between GETs (default 6.1)"
+        "--delay", type=float, default=2.2, help="Seconds between GETs (default %(default)s)"
     )
     args = parser.parse_args()
     if not math.isfinite(args.delay) or args.delay < 0:

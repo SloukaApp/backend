@@ -36,12 +36,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             window_seconds=config.api_ip_window_seconds,
             maximum=config.api_ip_max_requests,
         )
+        self.word_budget = IpBudget(
+            name="search:ip",
+            window_seconds=config.search_ip_window_seconds,
+            maximum=config.search_ip_max_requests,
+        )
         self.route_budgets: dict[Route, IpBudget] = {
-            Route("GET", f"{API_V1_PREFIX}/words"): IpBudget(
-                name="search:ip",
-                window_seconds=config.search_ip_window_seconds,
-                maximum=config.search_ip_max_requests,
-            ),
             Route("POST", f"{API_V1_PREFIX}/auth/login"): IpBudget(
                 name="login:ip",
                 window_seconds=config.login_ip_window_seconds,
@@ -67,17 +67,22 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = get_route_path(request.scope)
-        words = f"{API_V1_PREFIX}/words"
-        route = Route(request.method, words if path.startswith(f"{words}/") else path)
+        route = Route(request.method, path)
         is_api_path = path == API_V1_PREFIX or path.startswith(f"{API_V1_PREFIX}/")
         if not is_api_path or route in self.exempt_routes:
             return await call_next(request)
 
         ip = get_client_ip(request)
-        budgets = [self.default_budget.for_ip(ip)]
-        route_budget = self.route_budgets.get(route)
-        if route_budget is not None:
-            budgets.append(route_budget.for_ip(ip))
+        words = f"{API_V1_PREFIX}/words"
+        parent, _, segment = path.rpartition("/")
+        # Charge malformed IDs before validation, but leave unrelated nested paths on the API limit.
+        if route.method == "GET" and (path == words or (parent == words and segment)):
+            budgets = [self.word_budget.for_ip(ip)]
+        else:
+            budgets = [self.default_budget.for_ip(ip)]
+            route_budget = self.route_budgets.get(route)
+            if route_budget is not None:
+                budgets.append(route_budget.for_ip(ip))
         limiter = RateLimiter(get_redis(request), self.key_prefix)
         await limiter.check_many(budgets)
         return await call_next(request)

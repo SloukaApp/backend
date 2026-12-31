@@ -8,7 +8,7 @@ from src.core.errors import RateLimitExceededError, RateLimitUnavailableError
 from src.core.redis import log_redis_failure, redis_call
 from src.core.telemetry import record_rate_limit_rejection, stage
 
-# One hash stores the two adjacent fixed intervals. Rejected requests never write.
+# Each hash stores two adjacent intervals. A rejected check leaves its own counters unchanged.
 _SCRIPT = """
 local time = redis.call('TIME')
 local now = tonumber(time[1]) + tonumber(time[2]) / 1000000
@@ -68,6 +68,7 @@ type IpBudgetName = Literal[
 type BudgetName = (
     IpBudgetName
     | Literal[
+        "search:account",
         "login:account_ip",
         "confirmation:email",
         "password_reset:email",

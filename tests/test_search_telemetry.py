@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid7
 
 import httpx
 import pytest
@@ -18,6 +19,8 @@ from tests.test_search_http import RedisDouble, VerbumDouble
 from tests.test_telemetry import counter_data, duration_data, exported_metrics, trace_id
 from tests.test_words_http import WORD_ID, Projection
 
+ACCOUNT_ID = uuid7()
+
 
 @pytest.fixture
 def decks_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
@@ -34,7 +37,7 @@ def decks_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
 def cache(telemetry_app: FastAPI, telemetry_client: httpx.AsyncClient) -> RedisDouble:
     redis = RedisDouble()
     telemetry_app.state.redis = redis
-    account = SimpleNamespace(email_confirmed=True)
+    account = SimpleNamespace(id=ACCOUNT_ID, email_confirmed=True)
     auth = SimpleNamespace(authenticate=AsyncMock(return_value=(None, account)))
     telemetry_app.dependency_overrides[get_uow] = lambda: AsyncMock()
     telemetry_app.dependency_overrides[get_auth_service] = lambda: auth
@@ -146,7 +149,8 @@ async def test_local_telemetry_has_bounded_labels_and_no_verbum(
     for response, outcome in ((cold, "miss"), (warm, "hit")):
         trace = [s for s in finished if trace_id(s) == response.headers["X-Request-ID"]]
         names = [s.name for s in trace]
-        assert names.index("auth.authenticate") < names.index("search.release")
+        ip, account = (i for i, name in enumerate(names) if name == "rate_limit.check")
+        assert ip < names.index("auth.authenticate") < account < names.index("search.release")
         assert names.index("search.release") < names.index("search.cache.read")
         assert (read_stage in names) == (outcome == "miss")
         assert not any(name.startswith("search.verbum") for name in names)
@@ -165,11 +169,40 @@ async def test_local_telemetry_has_bounded_labels_and_no_verbum(
     for value in (
         "private_query",
         "PRIVATE_TOKEN",
+        str(ACCOUNT_ID),
         str(WORD_ID),
         str(db.release.return_value),
         *cache.cached,
     ):
         assert value not in exported
+
+
+async def test_word_account_rejection_has_one_safe_reason_and_skips_cache(
+    telemetry_client: httpx.AsyncClient,
+    cache: RedisDouble,
+    spans: InMemorySpanExporter,
+    reader: InMemoryMetricReader,
+) -> None:
+    cache.eval.side_effect = [0, [7, 1]]
+    denied = await telemetry_client.get(f"words/{WORD_ID}")
+    assert denied.status_code == 429
+    assert denied.headers["Retry-After"] == "7"
+    finished = spans.get_finished_spans()
+    (root,) = [s for s in finished if s.parent is None]
+    assert root.attributes
+    assert root.attributes["http.response.status_code"] == 429
+    assert list(root.attributes["rate_limit.budgets"]) == ["search_account"]
+    assert not any(s.name.startswith("search.") for s in finished)
+    data = reader.get_metrics_data()
+    assert data
+    metrics = exported_metrics(data)
+    (point,) = counter_data(metrics["slouka.rate_limit.rejections"]).data_points
+    assert point.value == 1
+    assert point.attributes == {"budget": "search_account"}
+    assert "slouka.search.cache.reads" not in metrics
+    exported = data.to_json() + "".join(s.to_json() for s in finished)
+    for marker in (str(ACCOUNT_ID), str(WORD_ID), "PRIVATE_TOKEN", "rate_limit:{rate_limit}"):
+        assert marker not in exported
 
 
 async def test_cache_read_failure_and_early_rejection_are_not_misses(

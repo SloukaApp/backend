@@ -6,10 +6,25 @@ from fastapi import Depends, Request
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.core.dependencies import RedisDep, SettingsDep, UoWDep
+from src.core.rate_limit import Budget, RateLimiter
+from src.modules.auth.dependencies import ConfirmedUserDep
 from src.modules.search.cache import RedisSearchCache
 from src.modules.search.errors import SearchUnavailableError
 from src.modules.search.service import SearchService, TranslationService
 from src.modules.search.verbum import VerbumClient
+
+
+async def check_word_account_limit(
+    account: ConfirmedUserDep, redis: RedisDep, settings: SettingsDep
+) -> None:
+    limits = settings.rate_limit
+    budget = Budget(
+        name="search:account",
+        subject=str(account.id),
+        window=limits.search_account_window_seconds,
+        maximum=limits.search_account_max_requests,
+    )
+    await RateLimiter(redis, settings.redis.key_prefix).check_many([budget])
 
 
 async def map_word_database_errors() -> AsyncIterator[None]:

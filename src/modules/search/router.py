@@ -9,6 +9,7 @@ from src.modules.auth.dependencies import get_confirmed_user
 from src.modules.search.dependencies import (
     SearchServiceDep,
     TranslationServiceDep,
+    check_word_account_limit,
     map_word_database_errors,
 )
 from src.modules.search.dto import SearchInput, WordQuery
@@ -31,7 +32,7 @@ router = APIRouter(
 )
 _word_dependencies = [
     Depends(map_word_database_errors, scope="function"),
-    Depends(get_confirmed_user),
+    Depends(check_word_account_limit),
 ]
 
 

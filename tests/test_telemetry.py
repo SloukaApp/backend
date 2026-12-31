@@ -255,23 +255,35 @@ async def test_duration_and_count_by_route(
 
 
 @pytest.fixture
-def search_limits(settings: Settings) -> None:
+def early_limits(settings: Settings) -> None:
     settings.rate_limit.api_ip_max_requests = 1
     settings.rate_limit.search_ip_max_requests = 1
+    settings.rate_limit.login_ip_max_attempts = 1
 
 
-@pytest.mark.usefixtures("api_redis", "search_limits")
+@pytest.mark.usefixtures("api_redis", "early_limits")
 @pytest.mark.parametrize("mode", ["off", "unsampled", "sampled"], indirect=True)
-async def test_early_rejection_reports_both_budgets(
+@pytest.mark.parametrize(
+    ("method", "path", "first_status", "expected"),
+    [
+        ("GET", "/api/v1/words", 401, {"search_ip"}),
+        ("POST", "/api/v1/auth/login", 422, {"api_ip", "login_ip"}),
+    ],
+)
+async def test_early_rejection_reports_exhausted_budgets(
     mode: str,
+    method: str,
+    path: str,
+    first_status: int,
+    expected: set[str],
     client: httpx.AsyncClient,
     spans: InMemorySpanExporter,
     reader: InMemoryMetricReader,
 ) -> None:
-    path = "/api/v1/words"
-    first = await client.get(path)
-    denied = await client.get(path + "?query=PRIVATE_CANARY")
-    assert (first.status_code, denied.status_code) == (401, 429)
+    first = await client.request(method, path)
+    denied = await client.request(method, path + "?query=PRIVATE_CANARY")
+    assert (first.status_code, denied.status_code) == (first_status, 429)
+    assert int(denied.headers["Retry-After"]) > 0
     request_id = denied.headers["X-Request-ID"]
     assert len(request_id) == 32
     assert int(request_id, 16)
@@ -283,10 +295,10 @@ async def test_early_rejection_reports_both_budgets(
     data = reader.get_metrics_data()
     assert data
     metrics = exported_metrics(data)
-    assert_http_metrics(reader, {("GET", path, status): 1 for status in (401, 429)})
+    assert_http_metrics(reader, {(method, path, status): 1 for status in (first_status, 429)})
     rejections = counter_data(metrics["slouka.rate_limit.rejections"]).data_points
-    assert len(rejections) == 2
-    for budget in ("api_ip", "search_ip"):
+    assert len(rejections) == len(expected)
+    for budget in expected:
         (point,) = [p for p in rejections if p.attributes == {"budget": budget}]
         assert point.value == 1
     serialized = data.to_json() + "".join(s.to_json() for s in finished)
@@ -301,12 +313,13 @@ async def test_early_rejection_reports_both_budgets(
     assert root.attributes["http.response.status_code"] == 429
     budgets = root.attributes["rate_limit.budgets"]
     assert isinstance(budgets, (list, tuple))
-    assert set(budgets) == {"api_ip", "search_ip"}
+    assert set(budgets) == expected
     assert any(s.name == "rate_limit.check" for s in denied_trace)
-    assert any(
-        s.name == "auth.authenticate" and trace_id(s) == first.headers["X-Request-ID"]
-        for s in finished
-    )
+    if first_status == 401:
+        assert any(
+            s.name == "auth.authenticate" and trace_id(s) == first.headers["X-Request-ID"]
+            for s in finished
+        )
 
 
 async def test_concurrent_requests(

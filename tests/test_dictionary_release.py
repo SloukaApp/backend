@@ -3,6 +3,7 @@ import hashlib
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid7
 
@@ -515,7 +516,8 @@ async def test_http_cache_follows_activation_and_rollback(
     app.state.session_factory = writer.sessions
     app.state.redis = redis
     app.dependency_overrides[get_settings] = lambda: decks_settings
-    app.dependency_overrides[get_confirmed_user] = lambda: object()
+    account = SimpleNamespace(id=uuid7())
+    app.dependency_overrides[get_confirmed_user] = lambda: account
 
     async def publish(version: str, text: str) -> ReleaseInfo:
         article = Article(
